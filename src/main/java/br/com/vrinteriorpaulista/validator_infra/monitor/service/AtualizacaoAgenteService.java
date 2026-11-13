@@ -1,6 +1,8 @@
 package br.com.vrinteriorpaulista.validator_infra.monitor.service;
 
+import br.com.vrinteriorpaulista.validator_infra.monitor.dto.OrdemVersao;
 import br.com.vrinteriorpaulista.validator_infra.monitor.dto.ResultadoAtualizacaoRequest;
+import br.com.vrinteriorpaulista.validator_infra.monitor.dto.VersoesAgenteResponse;
 import br.com.vrinteriorpaulista.validator_infra.monitor.dto.VersaoAlvoLoteRequest;
 import br.com.vrinteriorpaulista.validator_infra.monitor.entity.AtualizacaoAgente;
 import br.com.vrinteriorpaulista.validator_infra.monitor.entity.ClienteMonitorado;
@@ -8,6 +10,7 @@ import br.com.vrinteriorpaulista.validator_infra.monitor.entity.StatusAtualizaca
 import br.com.vrinteriorpaulista.validator_infra.monitor.repository.AtualizacaoAgenteRepository;
 import br.com.vrinteriorpaulista.validator_infra.monitor.repository.ClienteMonitoradoRepository;
 import br.com.vrinteriorpaulista.validator_infra.monitor.security.AgenteAutenticado;
+import br.com.vrinteriorpaulista.validator_infra.monitor.service.DockerHubVersoes.VersoesPublicadas;
 import br.com.vrinteriorpaulista.validator_infra.service.UsuarioLogadoService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -15,8 +18,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
  * Atualização do agente pelo portal. O vrip-updater do cliente pergunta qual versão instalar e informa o
@@ -33,15 +38,18 @@ public class AtualizacaoAgenteService {
     private final ClienteMonitoradoRepository clienteRepo;
     private final AtualizacaoAgenteRepository atualizacaoRepo;
     private final UsuarioLogadoService usuarioLogado;
+    private final DockerHubVersoes dockerHub;
 
     public AtualizacaoAgenteService(ClienteMonitoradoService clienteService,
                                     ClienteMonitoradoRepository clienteRepo,
                                     AtualizacaoAgenteRepository atualizacaoRepo,
-                                    UsuarioLogadoService usuarioLogado) {
+                                    UsuarioLogadoService usuarioLogado,
+                                    DockerHubVersoes dockerHub) {
         this.clienteService = clienteService;
         this.clienteRepo = clienteRepo;
         this.atualizacaoRepo = atualizacaoRepo;
         this.usuarioLogado = usuarioLogado;
+        this.dockerHub = dockerHub;
     }
 
     // ---- vrip-updater ----
@@ -93,14 +101,62 @@ public class AtualizacaoAgenteService {
 
     // ---- Suporte ----
 
+    /**
+     * Versões publicadas no Docker Hub com o uso de cada uma nos clientes. Só sugere: nada é atualizado daqui.
+     */
+    @Transactional(readOnly = true)
+    public VersoesAgenteResponse versoesPublicadas() {
+        VersoesPublicadas publicadas = dockerHub.listar();
+        String maisNova = publicadas.maisNova();
+        List<ClienteMonitorado> ativos = clienteRepo.findByAtivoTrueOrderByNomeAsc();
+        Map<String, Long> porVersao = ativos.stream()
+                .filter(c -> c.getVersaoAgente() != null)
+                .collect(Collectors.groupingBy(ClienteMonitorado::getVersaoAgente, Collectors.counting()));
+        Map<String, Long> falhas = atualizacaoRepo.contarFalhasPorVersao().stream()
+                .collect(Collectors.toMap(AtualizacaoAgenteRepository.FalhasPorVersao::getVersao,
+                        AtualizacaoAgenteRepository.FalhasPorVersao::getClientes));
+
+        List<VersoesAgenteResponse.Versao> versoes = publicadas.versoes().stream()
+                .map(v -> new VersoesAgenteResponse.Versao(v.versao(), v.publicadaEm(), v.preRelease(),
+                        porVersao.getOrDefault(v.versao(), 0L), falhas.getOrDefault(v.versao(), 0L)))
+                .toList();
+        long desatualizados = ativos.stream().filter(c -> abaixoDe(c, maisNova)).count();
+        boolean pilotoPendente = ativos.stream()
+                .anyMatch(c -> c.getPiloto() && c.getVersaoAlvoAgente() == null && abaixoDe(c, maisNova));
+
+        return new VersoesAgenteResponse(publicadas.fonteDisponivel(), maisNova, versoes, desatualizados, pilotoPendente);
+    }
+
+    /** Agente sem versão informada não conta: não dá para dizer que está atrás. */
+    private static boolean abaixoDe(ClienteMonitorado c, String versao) {
+        return versao != null && c.getVersaoAgente() != null && OrdemVersao.comparar(c.getVersaoAgente(), versao) < 0;
+    }
+
+    /**
+     * Com o Docker Hub respondendo (ou com cache), só aceita versão publicada: evita erro de digitação. Sem fonte,
+     * vale só a regex do request, como antes.
+     */
+    private void exigirPublicada(String versao) {
+        VersoesPublicadas publicadas = dockerHub.listar();
+        if (publicadas.fonteDisponivel() && !publicadas.contem(versao)) {
+            String maisNova = publicadas.maisNova();
+            throw new IllegalArgumentException("Versão " + versao + " não está publicada no Docker Hub"
+                    + (maisNova != null ? " (a mais nova é " + maisNova + ")" : ""));
+        }
+    }
+
     /** versao null cancela a atualização pendente. */
     @Transactional
     public void definirVersaoAlvo(Long clienteId, String versao) {
         ClienteMonitorado cliente = clienteService.buscar(clienteId);
-        if (!cliente.getAtivo() && versao != null && !versao.isBlank()) {
+        String alvo = vazioComoNulo(versao);
+        if (!cliente.getAtivo() && alvo != null) {
             throw new IllegalStateException("Cliente monitorado desativado: reative antes de definir a versão alvo");
         }
-        cliente.setVersaoAlvoAgente(vazioComoNulo(versao));
+        if (alvo != null) {
+            exigirPublicada(alvo);
+        }
+        cliente.setVersaoAlvoAgente(alvo);
         log.info("Versão alvo do agente do cliente monitorado {} ({}) definida como {} por {}",
                 cliente.getId(), cliente.getNome(), cliente.getVersaoAlvoAgente(), login());
     }
@@ -109,6 +165,7 @@ public class AtualizacaoAgenteService {
     @Transactional
     public int definirVersaoAlvoEmLote(VersaoAlvoLoteRequest req) {
         String versao = req.versao().trim();
+        exigirPublicada(versao);
         List<ClienteMonitorado> clientes = switch (req.escopo()) {
             case PILOTO -> clienteRepo.findByAtivoTrueAndPilotoTrue();
             case TODOS -> clienteRepo.findByAtivoTrueOrderByNomeAsc();

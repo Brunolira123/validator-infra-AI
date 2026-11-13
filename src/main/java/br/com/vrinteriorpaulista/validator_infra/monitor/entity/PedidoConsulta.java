@@ -4,6 +4,7 @@ import br.com.vrinteriorpaulista.validator_infra.entity.Usuario;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
+import org.hibernate.annotations.ColumnDefault;
 
 import java.time.Instant;
 
@@ -27,9 +28,14 @@ public class PedidoConsulta {
     @JoinColumn(name = "cliente_id")
     private ClienteMonitorado cliente;
 
-    /** Default no banco para as linhas criadas antes dos pedidos de log. */
+    /**
+     * Default no banco para as linhas criadas antes dos pedidos de log. @ColumnDefault em vez de columnDefinition:
+     * com o tipo no columnDefinition o ddl-auto=update gerava "alter column ... set data type varchar(20) default",
+     * SQL inválido no Postgres, a cada start.
+     */
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, columnDefinition = "varchar(20) default 'CONSULTA'")
+    @ColumnDefault("'CONSULTA'")
+    @Column(nullable = false, length = 20)
     private TipoPedido tipo = TipoPedido.CONSULTA;
 
     @Enumerated(EnumType.STRING)

@@ -4,6 +4,7 @@ import br.com.vrinteriorpaulista.validator_infra.entity.Usuario;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
+import org.hibernate.annotations.ColumnDefault;
 
 import java.time.Instant;
 
@@ -52,7 +53,8 @@ public class ClienteMonitorado {
     private String versaoAlvoFalhou;
 
     /** Recebe as versões novas primeiro (escopo PILOTO). Default no banco para as linhas já existentes. */
-    @Column(nullable = false, columnDefinition = "boolean default false")
+    @ColumnDefault("false")
+    @Column(nullable = false)
     private Boolean piloto = false;
 
     @Column(name = "updater_versao", length = 30)

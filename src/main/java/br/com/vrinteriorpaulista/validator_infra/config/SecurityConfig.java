@@ -1,5 +1,6 @@
 package br.com.vrinteriorpaulista.validator_infra.config;
 
+import br.com.vrinteriorpaulista.validator_infra.monitor.controller.VersoesAgenteController;
 import br.com.vrinteriorpaulista.validator_infra.monitor.repository.ClienteMonitoradoRepository;
 import br.com.vrinteriorpaulista.validator_infra.monitor.security.AgenteAutenticado;
 import br.com.vrinteriorpaulista.validator_infra.monitor.security.AgenteTokenFilter;
@@ -10,6 +11,7 @@ import br.com.vrinteriorpaulista.validator_infra.security.JwtService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.access.hierarchicalroles.RoleHierarchy;
 import org.springframework.security.access.hierarchicalroles.RoleHierarchyImpl;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -60,6 +62,8 @@ public class SecurityConfig {
                         .requestMatchers("/error").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers("/api/vision/**", "/api/motor/**").hasRole("ADMIN")
+                        // Lista de versões do agente para o portal (JWT de ADMIN/DIRETORIA), não para o agente
+                        .requestMatchers(HttpMethod.GET, VersoesAgenteController.CAMINHO).hasRole("ADMIN")
                         // Agente de monitoramento: só com o token do cliente (AgenteTokenFilter), nunca com JWT de usuário
                         .requestMatchers(AgenteTokenFilter.CAMINHO + "**").hasRole(AgenteAutenticado.ROLE)
                         .anyRequest().authenticated())
