@@ -7,8 +7,10 @@ import br.com.vrinteriorpaulista.validator_infra.monitor.dto.OrdemVersao;
 import br.com.vrinteriorpaulista.validator_infra.monitor.dto.SuporteClienteResponse;
 import br.com.vrinteriorpaulista.validator_infra.monitor.dto.VersaoBancoResponse;
 import br.com.vrinteriorpaulista.validator_infra.monitor.entity.AmbienteCliente;
+import br.com.vrinteriorpaulista.validator_infra.monitor.entity.AtualizacaoAgente;
 import br.com.vrinteriorpaulista.validator_infra.monitor.entity.ClienteMonitorado;
 import br.com.vrinteriorpaulista.validator_infra.monitor.repository.AmbienteClienteRepository;
+import br.com.vrinteriorpaulista.validator_infra.monitor.repository.AtualizacaoAgenteRepository;
 import br.com.vrinteriorpaulista.validator_infra.monitor.repository.ClienteMonitoradoRepository;
 import br.com.vrinteriorpaulista.validator_infra.monitor.repository.ExecucaoRepository;
 import br.com.vrinteriorpaulista.validator_infra.monitor.repository.ExecucaoRepository.ResultadoDaUltima;
@@ -29,9 +31,9 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * Lista única de clientes monitorados (telas de Monitoramento e Suporte). Quatro consultas fixas (clientes com
- * quem desativou, última execução, resultados da última execução e ambientes), sem N+1; os filtros rodam em
- * memória (poucas centenas de clientes).
+ * Lista única de clientes monitorados (telas de Monitoramento, Suporte e Containers). Cinco consultas fixas
+ * (clientes com quem desativou, última execução, resultados da última execução, ambientes e última atualização
+ * do agente), sem N+1; os filtros rodam em memória (poucas centenas de clientes).
  */
 @Service
 public class ListaClientesService {
@@ -39,17 +41,20 @@ public class ListaClientesService {
     private final ClienteMonitoradoRepository clienteRepo;
     private final ExecucaoRepository execucaoRepo;
     private final AmbienteClienteRepository ambienteRepo;
+    private final AtualizacaoAgenteRepository atualizacaoRepo;
     private final ClienteMonitoradoService clienteService;
     private final ZoneId fuso;
 
     public ListaClientesService(ClienteMonitoradoRepository clienteRepo,
                                 ExecucaoRepository execucaoRepo,
                                 AmbienteClienteRepository ambienteRepo,
+                                AtualizacaoAgenteRepository atualizacaoRepo,
                                 ClienteMonitoradoService clienteService,
                                 @Value("${app.monitor.fuso:America/Sao_Paulo}") ZoneId fuso) {
         this.clienteRepo = clienteRepo;
         this.execucaoRepo = execucaoRepo;
         this.ambienteRepo = ambienteRepo;
+        this.atualizacaoRepo = atualizacaoRepo;
         this.clienteService = clienteService;
         this.fuso = fuso;
     }
@@ -63,6 +68,9 @@ public class ListaClientesService {
                 .collect(Collectors.groupingBy(ResultadoDaUltima::getClienteId));
         Map<Long, AmbienteCliente> ambientes = ambienteRepo.findAll().stream()
                 .collect(Collectors.toMap(AmbienteCliente::getId, Function.identity()));
+        // cliente é LAZY: getId() lê a chave do proxy, sem consulta
+        Map<Long, AtualizacaoAgente> atualizacoes = atualizacaoRepo.findUltimaDeCadaCliente().stream()
+                .collect(Collectors.toMap(a -> a.getCliente().getId(), Function.identity()));
 
         String maiorVersaoAgente = clientes.stream()
                 .filter(ClienteMonitorado::getAtivo)
@@ -84,7 +92,7 @@ public class ListaClientesService {
                 .filter(c -> f.piloto() == null || f.piloto().equals(c.getPiloto()))
                 .filter(c -> !f.agenteDesatualizado() || desatualizado(c, maiorVersaoAgente))
                 .map(c -> item(c, ultimas.get(c.getId()), resultados.getOrDefault(c.getId(), List.of()),
-                        ambientes.get(c.getId()), inicioDeHoje))
+                        ambientes.get(c.getId()), atualizacoes.get(c.getId()), inicioDeHoje))
                 .filter(r -> f.situacao() == null || f.situacao().isEmpty() || f.situacao().contains(r.situacao()))
                 .filter(r -> !f.comParado() || (r.ambiente() != null && r.ambiente().parados() > 0))
                 .filter(r -> !filtraVersaoBanco || atendeVersaoBanco(r.versaoBanco(), versoesBanco, f.semVersaoBanco()))
@@ -121,9 +129,11 @@ public class ListaClientesService {
     }
 
     private ClienteListaResponse item(ClienteMonitorado c, UltimaExecucao ultima, List<ResultadoDaUltima> resultados,
-                                      AmbienteCliente ambiente, Instant inicioDeHoje) {
+                                      AmbienteCliente ambiente, AtualizacaoAgente atualizacao, Instant inicioDeHoje) {
         long totalLojas = lojas(resultados, false);
         long lojasComFalha = lojas(resultados, true);
+        ClienteListaResponse.ResumoExecucao ultimaExecucao = resumo(ultima, resultados, totalLojas, lojasComFalha);
+        boolean deHoje = ultima != null && !ultima.getRecebidoEm().isBefore(inicioDeHoje);
 
         return new ClienteListaResponse(
                 c.getId(), c.getNome(), c.getCnpj(), c.getAtivo(),
@@ -134,23 +144,25 @@ public class ListaClientesService {
                 ultima != null ? ultima.getVersaoBanco() : null,
                 ultima != null ? ultima.getEncerramentoAutomatico() : null,
                 ultima != null ? ultima.getConsistenciaAutomatica() : null,
-                hoje(ultima, resultados, totalLojas, lojasComFalha, inicioDeHoje),
+                deHoje ? ultimaExecucao : null,
                 ClienteListaResponse.Ambiente.from(ambiente),
                 c.getVersaoAlvoAgente(), c.getPiloto(),
                 SuporteClienteResponse.Updater.from(c),
-                desativacao(c));
+                desativacao(c),
+                SuporteClienteResponse.UltimaAtualizacao.from(atualizacao),
+                ultimaExecucao);
     }
 
-    private static ClienteListaResponse.Hoje hoje(UltimaExecucao ultima, List<ResultadoDaUltima> resultados,
-                                                  long totalLojas, long lojasComFalha, Instant inicioDeHoje) {
-        if (ultima == null || ultima.getRecebidoEm().isBefore(inicioDeHoje)) return null;
+    private static ClienteListaResponse.ResumoExecucao resumo(UltimaExecucao ultima, List<ResultadoDaUltima> resultados,
+                                                              long totalLojas, long lojasComFalha) {
+        if (ultima == null) return null;
         List<ClienteListaResponse.Verificacao> verificacoes = resultados.stream()
                 .collect(Collectors.groupingBy(ResultadoDaUltima::getTipo, TreeMap::new, Collectors.toList()))
                 .entrySet().stream()
                 .map(e -> new ClienteListaResponse.Verificacao(e.getKey(), lojas(e.getValue(), false),
                         lojas(e.getValue(), true)))
                 .toList();
-        return new ClienteListaResponse.Hoje(ultima.getRecebidoEm(), ultima.getOk(), ultima.getErro(),
+        return new ClienteListaResponse.ResumoExecucao(ultima.getRecebidoEm(), ultima.getOk(), ultima.getErro(),
                 totalLojas, lojasComFalha, verificacoes);
     }
 

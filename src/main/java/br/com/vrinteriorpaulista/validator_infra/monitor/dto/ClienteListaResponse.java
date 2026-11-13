@@ -4,6 +4,7 @@ import br.com.vrinteriorpaulista.validator_infra.monitor.entity.AmbienteCliente;
 import br.com.vrinteriorpaulista.validator_infra.monitor.entity.ContainerAmbiente;
 
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -27,7 +28,7 @@ public record ClienteListaResponse(
         Boolean encerramentoAutomatico,
         Boolean consistenciaAutomatica,
         /** Verificações da última execução, se ela chegou hoje (fuso app.monitor.fuso); null se não houve. */
-        Hoje hoje,
+        ResumoExecucao hoje,
         /** Null se o agente nunca enviou o ambiente. */
         Ambiente ambiente,
         String versaoAlvoAgente,
@@ -35,22 +36,41 @@ public record ClienteListaResponse(
         /** Null se o vrip-updater nunca consultou o portal. */
         SuporteClienteResponse.Updater updater,
         /** Null enquanto o cliente está ativo. */
-        Desativacao desativacao
+        Desativacao desativacao,
+        /** Última tentativa do vrip-updater, como em GET /api/monitor/suporte/clientes; null se nunca houve. */
+        SuporteClienteResponse.UltimaAtualizacao ultimaAtualizacao,
+        /** Mesmo formato do hoje, mas da última execução de qualquer dia; null se o agente nunca enviou. */
+        ResumoExecucao ultimaExecucao
 ) {
-    public record Hoje(Instant execucaoEm, boolean ok, String erro, long totalLojas, long lojasComFalha,
+    public record ResumoExecucao(Instant execucaoEm, boolean ok, String erro, long totalLojas, long lojasComFalha,
                        /** Por tipo de verificação, em ordem alfabética. */
                        List<Verificacao> verificacoes) {}
 
     /** lojas: quantas lojas rodaram essa verificação; falhas: em quantas ela falhou. */
     public record Verificacao(String tipo, long lojas, long falhas) {}
 
+    /**
+     * Containers com o label vrip.monitor.ignorar=true não chegam aqui: o agente já os deixa fora da foto, então
+     * total, parados e nomesParados nunca os contam.
+     */
     public record Ambiente(Instant coletadoEm, boolean dockerDisponivel, String erro,
-                           int total, long rodando, long parados) {
+                           int total, long rodando, long parados,
+                           /** Nomes dos parados em ordem alfabética, no máximo 5; parados continua sendo o total. */
+                           List<String> nomesParados) {
+        public static final int MAX_NOMES_PARADOS = 5;
+
         public static Ambiente from(AmbienteCliente a) {
             if (a == null) return null;
             long rodando = a.getContainers().stream().filter(ContainerAmbiente::rodando).count();
             int total = a.getContainers().size();
-            return new Ambiente(a.getColetadoEm(), a.getDockerDisponivel(), a.getErro(), total, rodando, total - rodando);
+            List<String> nomesParados = a.getContainers().stream()
+                    .filter(c -> !c.rodando())
+                    .map(ContainerAmbiente::nome)
+                    .sorted(String.CASE_INSENSITIVE_ORDER.thenComparing(Comparator.naturalOrder()))
+                    .limit(MAX_NOMES_PARADOS)
+                    .toList();
+            return new Ambiente(a.getColetadoEm(), a.getDockerDisponivel(), a.getErro(), total, rodando,
+                    total - rodando, nomesParados);
         }
     }
 

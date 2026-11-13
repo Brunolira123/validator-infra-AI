@@ -12,6 +12,9 @@ import br.com.vrinteriorpaulista.validator_infra.monitor.service.AgenteOfflineSc
 import br.com.vrinteriorpaulista.validator_infra.monitor.service.DiscordNotifier;
 import br.com.vrinteriorpaulista.validator_infra.repository.UsuarioRepository;
 import com.jayway.jsonpath.JsonPath;
+import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -29,10 +32,12 @@ import org.springframework.test.web.servlet.ResultActions;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -72,6 +77,9 @@ class ListaClientesIntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private EntityManagerFactory emf;
 
     @MockitoBean
     private DiscordNotifier discord;
@@ -279,12 +287,21 @@ class ListaClientesIntegrationTest {
                 .andExpect(jsonPath("$[0].ambiente.rodando").value(1))
                 .andExpect(jsonPath("$[0].ambiente.parados").value(1))
                 .andExpect(jsonPath("$[0].ambiente.containers").doesNotExist())
+                .andExpect(jsonPath("$[0].ambiente.nomesParados").value(contains("vr-retaguarda")))
+                .andExpect(jsonPath("$[0].ultimaExecucao.execucaoEm").isNotEmpty())
+                .andExpect(jsonPath("$[0].ultimaExecucao.ok").value(false))
+                .andExpect(jsonPath("$[0].ultimaExecucao.totalLojas").value(2))
+                .andExpect(jsonPath("$[0].ultimaExecucao.lojasComFalha").value(1))
+                .andExpect(jsonPath("$[0].ultimaExecucao.verificacoes[*].tipo").value(contains("CONSISTENCIA", "ENCERRAMENTO")))
+                .andExpect(jsonPath("$[0].ultimaAtualizacao").doesNotExist())
                 .andExpect(jsonPath("$[0].piloto").value(true))
                 .andExpect(jsonPath("$[0].ativo").value(true))
                 .andExpect(jsonPath("$[0].desativacao").doesNotExist())
                 .andExpect(jsonPath("$[1].situacao").value("AGUARDANDO"))
                 .andExpect(jsonPath("$[1].hoje").doesNotExist())
                 .andExpect(jsonPath("$[1].ambiente").doesNotExist())
+                .andExpect(jsonPath("$[1].ultimaExecucao").doesNotExist())
+                .andExpect(jsonPath("$[1].ultimaAtualizacao").doesNotExist())
                 .andExpect(jsonPath("$[1].piloto").value(false));
     }
 
@@ -297,7 +314,104 @@ class ListaClientesIntegrationTest {
         listar("busca", prefixo)
                 .andExpect(jsonPath("$[0].situacao").value("OK"))
                 .andExpect(jsonPath("$[0].ultimaExecucaoEm").isNotEmpty())
-                .andExpect(jsonPath("$[0].hoje").doesNotExist());
+                .andExpect(jsonPath("$[0].hoje").doesNotExist())
+                // A última execução continua aparecendo, seja de que dia for
+                .andExpect(jsonPath("$[0].ultimaExecucao.ok").value(true))
+                .andExpect(jsonPath("$[0].ultimaExecucao.erro").doesNotExist())
+                .andExpect(jsonPath("$[0].ultimaExecucao.totalLojas").value(2))
+                .andExpect(jsonPath("$[0].ultimaExecucao.lojasComFalha").value(0))
+                .andExpect(jsonPath("$[0].ultimaExecucao.verificacoes", hasSize(2)));
+
+        String lista = listar("busca", prefixo).andReturn().getResponse().getContentAsString();
+        String execucaoEm = JsonPath.read(lista, "$[0].ultimaExecucao.execucaoEm");
+        assertThat(execucaoEm).isEqualTo(JsonPath.read(lista, "$[0].ultimaExecucaoEm"));
+        assertThat(Instant.parse(execucaoEm)).isBefore(Instant.now().minus(Duration.ofDays(1)));
+    }
+
+    @Test
+    void nomesParadosEmOrdemNoMaximoCincoEParadosComOTotal() throws Exception {
+        Cliente c = cadastrar(prefixo + " Parados");
+        // O agente já tira da foto os containers com vrip.monitor.ignorar=true: eles nunca chegam aqui
+        enviarContainers(c, """
+                [{"nome":"vr-zeta","rodando":false},{"nome":"vr-pdv","rodando":true},
+                 {"nome":"Vr-Beta","rodando":false},{"nome":"vr-alfa","rodando":false},
+                 {"nome":"vr-gama","rodando":false},{"nome":"vr-delta","rodando":false},
+                 {"nome":"vr-epsilon","rodando":false},{"nome":"vr-retaguarda","rodando":true}]
+                """);
+        Cliente tudoRodando = cadastrar(prefixo + " Rodando");
+        enviarAmbiente(tudoRodando, true);
+
+        listar("busca", prefixo)
+                .andExpect(jsonPath("$[0].ambiente.total").value(8))
+                .andExpect(jsonPath("$[0].ambiente.rodando").value(2))
+                .andExpect(jsonPath("$[0].ambiente.parados").value(6))
+                .andExpect(jsonPath("$[0].ambiente.nomesParados")
+                        .value(contains("vr-alfa", "Vr-Beta", "vr-delta", "vr-epsilon", "vr-gama")))
+                .andExpect(jsonPath("$[1].ambiente.parados").value(0))
+                .andExpect(jsonPath("$[1].ambiente.nomesParados", empty()));
+    }
+
+    @Test
+    void ultimaAtualizacaoIgualADoEndpointDeSuporte() throws Exception {
+        Cliente c = cadastrar(prefixo + " Updater");
+        resultadoDoUpdater(c, "{\"versaoAnterior\":\"2.4.0\",\"versaoAlvo\":\"2.5.0\",\"status\":\"ATUALIZADO\"}");
+        resultadoDoUpdater(c, "{\"versaoAnterior\":\"2.5.0\",\"versaoAlvo\":\"2.6.0\",\"status\":\"ROLLBACK\","
+                + "\"detalhe\":\"healthcheck falhou\"}");
+
+        String lista = listar("busca", prefixo).andReturn().getResponse().getContentAsString();
+        String suporte = mockMvc.perform(get("/api/monitor/suporte/clientes").param("busca", prefixo)
+                        .header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        Map<String, Object> daLista = JsonPath.read(lista, "$[0].ultimaAtualizacao");
+        Map<String, Object> doSuporte = JsonPath.read(suporte, "$[0].ultimaAtualizacao");
+        assertThat(daLista).isEqualTo(doSuporte);
+        assertThat(daLista).containsEntry("status", "ROLLBACK")
+                .containsEntry("versaoAnterior", "2.5.0")
+                .containsEntry("versaoAlvo", "2.6.0")
+                .containsEntry("detalhe", "healthcheck falhou")
+                .containsKey("em");
+    }
+
+    @Test
+    void listaComNumeroFixoDeConsultas() throws Exception {
+        Statistics stats = emf.unwrap(SessionFactory.class).getStatistics();
+        boolean antes = stats.isStatisticsEnabled();
+        stats.setStatisticsEnabled(true);
+        try {
+            Cliente um = cadastrar(prefixo + " Q1");
+            popular(um);
+            long comUm = consultasDaLista(stats);
+
+            for (int i = 2; i <= 6; i++) {
+                popular(cadastrar(prefixo + " Q" + i));
+            }
+            listar("busca", prefixo, "inativos", "true").andExpect(jsonPath("$", hasSize(6)));
+            long comSeis = consultasDaLista(stats);
+
+            assertThat(comSeis).isEqualTo(comUm);
+        } finally {
+            stats.setStatisticsEnabled(antes);
+        }
+    }
+
+    /** Execução, ambiente, uma tentativa do updater e um desativado (quem desativou vem junto). */
+    private void popular(Cliente c) throws Exception {
+        enviarResultado(c, "4.4.93", false);
+        enviarAmbiente(c, false);
+        resultadoDoUpdater(c, "{\"versaoAlvo\":\"2.5.0\",\"status\":\"FALHOU\"}");
+        desativar(c, "{\"motivo\":\"teste\"}").andExpect(status().isNoContent());
+    }
+
+    private long consultasDaLista(Statistics stats) throws Exception {
+        // O login roda antes para a autenticação não entrar na conta
+        String t = token("admin", "admin");
+        stats.clear();
+        mockMvc.perform(get("/api/monitor/clientes").param("busca", prefixo).param("inativos", "true")
+                        .header(HttpHeaders.AUTHORIZATION, t))
+                .andExpect(status().isOk());
+        return stats.getPrepareStatementCount();
     }
 
     @Test
@@ -440,6 +554,23 @@ class ListaClientesIntegrationTest {
                                  "containers":[{"nome":"vr-pdv","versao":"4.4.93","rodando":true},
                                                {"nome":"vr-retaguarda","versao":"4.4.93","rodando":%s}]}
                                 """.formatted(tudoRodando)))
+                .andExpect(status().isNoContent());
+    }
+
+    private void enviarContainers(Cliente c, String containers) throws Exception {
+        mockMvc.perform(post("/api/monitor/agente/ambiente")
+                        .header(HttpHeaders.AUTHORIZATION, c.agente())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"coletadoEm\":\"2026-11-06T08:00:00-03:00\",\"dockerDisponivel\":true,\"containers\":"
+                                + containers + "}"))
+                .andExpect(status().isNoContent());
+    }
+
+    private void resultadoDoUpdater(Cliente c, String corpo) throws Exception {
+        mockMvc.perform(post("/api/monitor/agente/atualizacao/resultado")
+                        .header(HttpHeaders.AUTHORIZATION, c.agente())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(corpo))
                 .andExpect(status().isNoContent());
     }
 
