@@ -19,8 +19,10 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -180,6 +182,31 @@ class HistoricoVerificacoesIntegrationTest {
         assertThat(falhasSeguidas(h)).containsEntry("CONSISTENCIA", 2).containsEntry("ENCERRAMENTO", 0);
     }
 
+    // ---- Virada de dia ----
+
+    @Test
+    void viradaDeDiaContaNoFusoDeSaoPaulo() throws Exception {
+        LocalDate hoje = LocalDate.now(FUSO);
+        // 22:30 de ontem em SP = 01:30 UTC de hoje; 00:30 de hoje em SP = 03:30 UTC de hoje.
+        // Agrupando por UTC, as duas cairiam em hoje e ontem ficaria NAO_RODOU
+        Instant ontemAs2230 = hoje.minusDays(1).atTime(22, 30).atZone(FUSO).toInstant();
+        Instant hojeAs0030 = hoje.atTime(0, 30).atZone(FUSO).toInstant();
+        assertThat(ontemAs2230.atZone(ZoneOffset.UTC).toLocalDate()).isEqualTo(hoje);
+        assertThat(ontemAs2230.atZone(ZoneOffset.UTC).getHour()).isEqualTo(1);
+        assertThat(hojeAs0030.atZone(ZoneOffset.UTC).getHour()).isEqualTo(3);
+
+        Cliente c = cadastrar(prefixo + " Virada");
+        enviarEm(c, falhaConsistencia(), ontemAs2230);
+        enviarEm(c, TUDO_OK, hojeAs0030);
+
+        Map<String, Object> h = historico(c, 2);
+        assertThat((List<String>) JsonPath.read(h, "$.dias[*].data"))
+                .containsExactly(hoje.minusDays(1).toString(), hoje.toString());
+        assertThat(statusDe(h, 0, "CONSISTENCIA")).isEqualTo("FALHA");
+        assertThat(statusDe(h, 1, "CONSISTENCIA")).isEqualTo("OK");
+        assertThat(falhasSeguidas(h)).containsEntry("CONSISTENCIA", 0);
+    }
+
     // ---- Parâmetro dias, perfis e consultas ----
 
     @Test
@@ -316,6 +343,15 @@ class HistoricoVerificacoesIntegrationTest {
                     where id = (select max(id) from monitor.execucao where cliente_id = ?)
                     """, diasAtras, c.id());
         }
+    }
+
+    /** Envia o resultado como o agente e grava o recebido_em exato da execução direto no banco. */
+    private void enviarEm(Cliente c, String corpo, Instant recebidoEm) throws Exception {
+        enviar(c, corpo, 0);
+        jdbc.update("""
+                update monitor.execucao set recebido_em = ?
+                where id = (select max(id) from monitor.execucao where cliente_id = ?)
+                """, recebidoEm.atOffset(ZoneOffset.UTC), c.id());
     }
 
     private String lista(int dias) throws Exception {
