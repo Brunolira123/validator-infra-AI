@@ -6,11 +6,13 @@ import br.com.vrinteriorpaulista.validator_infra.monitor.dto.ClienteMonitoradoRe
 import br.com.vrinteriorpaulista.validator_infra.monitor.dto.DesativarClienteRequest;
 import br.com.vrinteriorpaulista.validator_infra.monitor.dto.ExecucaoResponse;
 import br.com.vrinteriorpaulista.validator_infra.monitor.dto.FiltroClientes;
+import br.com.vrinteriorpaulista.validator_infra.monitor.dto.HistoricoVerificacoesResponse;
 import br.com.vrinteriorpaulista.validator_infra.monitor.dto.PedidoResponse;
 import br.com.vrinteriorpaulista.validator_infra.monitor.dto.SituacaoCliente;
 import br.com.vrinteriorpaulista.validator_infra.monitor.dto.TokenAgenteResponse;
 import br.com.vrinteriorpaulista.validator_infra.monitor.dto.VersaoBancoResponse;
 import br.com.vrinteriorpaulista.validator_infra.monitor.service.ClienteMonitoradoService;
+import br.com.vrinteriorpaulista.validator_infra.monitor.service.HistoricoVerificacoesService;
 import br.com.vrinteriorpaulista.validator_infra.monitor.service.ListaClientesService;
 import br.com.vrinteriorpaulista.validator_infra.monitor.service.PedidoConsultaService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -34,12 +36,14 @@ public class MonitorController {
     private final ClienteMonitoradoService clienteService;
     private final ListaClientesService listaService;
     private final PedidoConsultaService pedidoService;
+    private final HistoricoVerificacoesService historicoService;
 
     public MonitorController(ClienteMonitoradoService clienteService, ListaClientesService listaService,
-                             PedidoConsultaService pedidoService) {
+                             PedidoConsultaService pedidoService, HistoricoVerificacoesService historicoService) {
         this.clienteService = clienteService;
         this.listaService = listaService;
         this.pedidoService = pedidoService;
+        this.historicoService = historicoService;
     }
 
     @Operation(summary = "Lista única de clientes (Monitoramento + Suporte)",
@@ -58,6 +62,18 @@ public class MonitorController {
                                              @RequestParam(defaultValue = "false") boolean inativos) {
         return listaService.listar(new FiltroClientes(busca, situacao, comParado, versaoBanco, semVersaoBanco,
                 agenteDesatualizado, piloto, inativos));
+    }
+
+    @Operation(summary = "Histórico de verificações por dia dos clientes ativos (rotina do dia)",
+            description = "dias entre 1 e 31 (padrão 7), contados no fuso America/Sao_Paulo, do mais antigo para hoje. "
+                    + "Por tipo e por dia, pela última execução do dia: OK, FALHA (alguma loja falhou), ERRO (a execução "
+                    + "não chegou a verificar), NAO_RODOU (sem execução no dia) ou NAO_SE_APLICA (rodou sem nenhuma loja "
+                    + "com o tipo). falhasSeguidas: dias seguidos até hoje em FALHA ou ERRO; NAO_RODOU e NAO_SE_APLICA "
+                    + "não zeram, OK zera.")
+    @GetMapping("/historico-verificacoes")
+    public List<HistoricoVerificacoesResponse> historicoVerificacoes(
+            @RequestParam(defaultValue = "" + HistoricoVerificacoesService.DIAS_PADRAO) int dias) {
+        return historicoService.historico(dias);
     }
 
     @Operation(summary = "Versões do banco VR em uso nos clientes ativos, com a quantidade de clientes",

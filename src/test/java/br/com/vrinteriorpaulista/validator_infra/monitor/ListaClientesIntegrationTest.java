@@ -286,7 +286,7 @@ class ListaClientesIntegrationTest {
                 .andExpect(jsonPath("$[0].ambiente.total").value(2))
                 .andExpect(jsonPath("$[0].ambiente.rodando").value(1))
                 .andExpect(jsonPath("$[0].ambiente.parados").value(1))
-                .andExpect(jsonPath("$[0].ambiente.containers").doesNotExist())
+                .andExpect(jsonPath("$[0].ambiente.containers[*].nome").value(contains("vr-retaguarda", "vr-pdv")))
                 .andExpect(jsonPath("$[0].ambiente.nomesParados").value(contains("vr-retaguarda")))
                 .andExpect(jsonPath("$[0].ultimaExecucao.execucaoEm").isNotEmpty())
                 .andExpect(jsonPath("$[0].ultimaExecucao.ok").value(false))
@@ -349,6 +349,27 @@ class ListaClientesIntegrationTest {
                         .value(contains("vr-alfa", "Vr-Beta", "vr-delta", "vr-epsilon", "vr-gama")))
                 .andExpect(jsonPath("$[1].ambiente.parados").value(0))
                 .andExpect(jsonPath("$[1].ambiente.nomesParados", empty()));
+    }
+
+    @Test
+    void containersComParadosPrimeiroEPorNomeSemOsIgnorados() throws Exception {
+        Cliente c = cadastrar(prefixo + " Containers");
+        // O agente tira da foto os containers com vrip.monitor.ignorar=true (ele mesmo, docker-proxy, vrip-updater):
+        // a lista mostra exatamente o que veio, sem acrescentar nada
+        enviarContainers(c, """
+                [{"nome":"vr-retaguarda","rodando":true},{"nome":"vr-zeta","rodando":false},
+                 {"nome":"vr-pdv","rodando":true},{"nome":"Vr-Beta","rodando":false},
+                 {"nome":"vr-alfa","rodando":false},{"nome":"Vr-Api","rodando":true}]
+                """);
+
+        listar("busca", prefixo)
+                .andExpect(jsonPath("$[0].ambiente.containers[*].nome")
+                        .value(contains("vr-alfa", "Vr-Beta", "vr-zeta", "Vr-Api", "vr-pdv", "vr-retaguarda")))
+                .andExpect(jsonPath("$[0].ambiente.containers[*].estado")
+                        .value(contains("PARADO", "PARADO", "PARADO", "RODANDO", "RODANDO", "RODANDO")))
+                .andExpect(jsonPath("$[0].ambiente.containers[*].nome",
+                        org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItems("validator", "docker-proxy", "vrip-updater"))))
+                .andExpect(jsonPath("$[0].ambiente.nomesParados").value(contains("vr-alfa", "Vr-Beta", "vr-zeta")));
     }
 
     @Test

@@ -51,13 +51,18 @@ public record ClienteListaResponse(
 
     /**
      * Containers com o label vrip.monitor.ignorar=true não chegam aqui: o agente já os deixa fora da foto, então
-     * total, parados e nomesParados nunca os contam.
+     * total, parados, nomesParados e containers nunca os contam.
      */
     public record Ambiente(Instant coletadoEm, boolean dockerDisponivel, String erro,
                            int total, long rodando, long parados,
                            /** Nomes dos parados em ordem alfabética, no máximo 5; parados continua sendo o total. */
-                           List<String> nomesParados) {
+                           List<String> nomesParados,
+                           /** Todos os containers da foto: parados primeiro e, dentro de cada grupo, por nome. */
+                           List<Container> containers) {
         public static final int MAX_NOMES_PARADOS = 5;
+
+        private static final Comparator<String> POR_NOME =
+                String.CASE_INSENSITIVE_ORDER.thenComparing(Comparator.naturalOrder());
 
         public static Ambiente from(AmbienteCliente a) {
             if (a == null) return null;
@@ -66,13 +71,23 @@ public record ClienteListaResponse(
             List<String> nomesParados = a.getContainers().stream()
                     .filter(c -> !c.rodando())
                     .map(ContainerAmbiente::nome)
-                    .sorted(String.CASE_INSENSITIVE_ORDER.thenComparing(Comparator.naturalOrder()))
+                    .sorted(POR_NOME)
                     .limit(MAX_NOMES_PARADOS)
                     .toList();
+            List<Container> containers = a.getContainers().stream()
+                    .sorted(Comparator.comparing(ContainerAmbiente::rodando)
+                            .thenComparing(ContainerAmbiente::nome, POR_NOME))
+                    .map(c -> new Container(c.nome(), c.rodando() ? EstadoContainer.RODANDO : EstadoContainer.PARADO))
+                    .toList();
             return new Ambiente(a.getColetadoEm(), a.getDockerDisponivel(), a.getErro(), total, rodando,
-                    total - rodando, nomesParados);
+                    total - rodando, nomesParados, containers);
         }
     }
+
+    public record Container(String nome, EstadoContainer estado) {}
+
+    /** O agente só informa se o container está rodando: qualquer outro estado do Docker vira PARADO. */
+    public enum EstadoContainer { RODANDO, PARADO }
 
     public record Desativacao(Instant em, Long porId, String porNome, String motivo) {}
 }
