@@ -1,0 +1,18 @@
+[
+ {
+  "id": 1,
+  "itemtype": "Computer",
+  "items_id": 1,
+  "name": "Microsoft Defender",
+  "manufacturers_id": "Microsoft Corporation",
+  "antivirus_version": "4.18.25100.9",
+  "signature_version": "1.441.120.0",
+  "is_active": 1,
+  "is_deleted": 0,
+  "is_uptodate": 1,
+  "is_dynamic": 1,
+  "date_expiration": null,
+  "date_mod": "2026-11-27 14:09:23",
+  "date_creation": "2026-11-27 14:09:23"
+ }
+]

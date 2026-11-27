@@ -1,0 +1,154 @@
+[
+ {
+  "id": 1,
+  "entities_id": "Root entity",
+  "name": "NOTE FINANCEIRO 01",
+  "serial": "SERIE-TESTE-001",
+  "otherserial": null,
+  "contact": "joao.silva@DESKTOP-TESTE01",
+  "contact_num": null,
+  "users_id_tech": 0,
+  "comment": null,
+  "date_mod": "2026-11-27 14:10:51",
+  "autoupdatesystems_id": "GLPI Native Inventory",
+  "locations_id": 0,
+  "networks_id": 0,
+  "computermodels_id": "Inspiron 3583",
+  "computertypes_id": "Notebook",
+  "is_template": 0,
+  "template_name": null,
+  "manufacturers_id": "Dell Inc.",
+  "is_deleted": 0,
+  "is_dynamic": 1,
+  "users_id": 0,
+  "states_id": 0,
+  "ticket_tco": "0.0000",
+  "uuid": "00000000-0000-4000-8000-000000000001",
+  "date_creation": "2026-11-27 14:09:23",
+  "is_recursive": 0,
+  "last_inventory_update": "2026-11-27 14:09:23",
+  "last_boot": "2026-11-27 08:31:22",
+  "links": [
+   {
+    "rel": "Entity",
+    "href": "http://localhost/api.php/v1/Entity/0"
+   },
+   {
+    "rel": "AutoUpdateSystem",
+    "href": "http://localhost/api.php/v1/AutoUpdateSystem/1"
+   },
+   {
+    "rel": "ComputerModel",
+    "href": "http://localhost/api.php/v1/ComputerModel/1"
+   },
+   {
+    "rel": "ComputerType",
+    "href": "http://localhost/api.php/v1/ComputerType/1"
+   },
+   {
+    "rel": "Manufacturer",
+    "href": "http://localhost/api.php/v1/Manufacturer/3"
+   },
+   {
+    "rel": "ReservationItem",
+    "href": "http://localhost/api.php/v1/Computer/1/ReservationItem/"
+   },
+   {
+    "rel": "Document_Item",
+    "href": "http://localhost/api.php/v1/Computer/1/Document_Item/"
+   },
+   {
+    "rel": "Contract_Item",
+    "href": "http://localhost/api.php/v1/Computer/1/Contract_Item/"
+   },
+   {
+    "rel": "Infocom",
+    "href": "http://localhost/api.php/v1/Computer/1/Infocom/"
+   },
+   {
+    "rel": "Item_Ticket",
+    "href": "http://localhost/api.php/v1/Computer/1/Item_Ticket/"
+   },
+   {
+    "rel": "Item_Project",
+    "href": "http://localhost/api.php/v1/Computer/1/Item_Project/"
+   },
+   {
+    "rel": "NetworkPort",
+    "href": "http://localhost/api.php/v1/Computer/1/NetworkPort/"
+   },
+   {
+    "rel": "Item_DeviceMotherboard",
+    "href": "http://localhost/api.php/v1/Computer/1/Item_DeviceMotherboard/"
+   },
+   {
+    "rel": "Item_DeviceFirmware",
+    "href": "http://localhost/api.php/v1/Computer/1/Item_DeviceFirmware/"
+   },
+   {
+    "rel": "Item_DeviceProcessor",
+    "href": "http://localhost/api.php/v1/Computer/1/Item_DeviceProcessor/"
+   },
+   {
+    "rel": "Item_DeviceMemory",
+    "href": "http://localhost/api.php/v1/Computer/1/Item_DeviceMemory/"
+   },
+   {
+    "rel": "Item_DeviceHardDrive",
+    "href": "http://localhost/api.php/v1/Computer/1/Item_DeviceHardDrive/"
+   },
+   {
+    "rel": "Item_DeviceNetworkCard",
+    "href": "http://localhost/api.php/v1/Computer/1/Item_DeviceNetworkCard/"
+   },
+   {
+    "rel": "Item_DeviceDrive",
+    "href": "http://localhost/api.php/v1/Computer/1/Item_DeviceDrive/"
+   },
+   {
+    "rel": "Item_DeviceBattery",
+    "href": "http://localhost/api.php/v1/Computer/1/Item_DeviceBattery/"
+   },
+   {
+    "rel": "Item_DeviceGraphicCard",
+    "href": "http://localhost/api.php/v1/Computer/1/Item_DeviceGraphicCard/"
+   },
+   {
+    "rel": "Item_DeviceSoundCard",
+    "href": "http://localhost/api.php/v1/Computer/1/Item_DeviceSoundCard/"
+   },
+   {
+    "rel": "Item_DeviceControl",
+    "href": "http://localhost/api.php/v1/Computer/1/Item_DeviceControl/"
+   },
+   {
+    "rel": "Item_DevicePci",
+    "href": "http://localhost/api.php/v1/Computer/1/Item_DevicePci/"
+   },
+   {
+    "rel": "Item_DeviceCase",
+    "href": "http://localhost/api.php/v1/Computer/1/Item_DeviceCase/"
+   },
+   {
+    "rel": "Item_DevicePowerSupply",
+    "href": "http://localhost/api.php/v1/Computer/1/Item_DevicePowerSupply/"
+   },
+   {
+    "rel": "Item_DeviceGeneric",
+    "href": "http://localhost/api.php/v1/Computer/1/Item_DeviceGeneric/"
+   },
+   {
+    "rel": "Item_DeviceSimcard",
+    "href": "http://localhost/api.php/v1/Computer/1/Item_DeviceSimcard/"
+   },
+   {
+    "rel": "Item_DeviceSensor",
+    "href": "http://localhost/api.php/v1/Computer/1/Item_DeviceSensor/"
+   },
+   {
+    "rel": "Item_DeviceCamera",
+    "href": "http://localhost/api.php/v1/Computer/1/Item_DeviceCamera/"
+   }
+  ]
+ }
+]

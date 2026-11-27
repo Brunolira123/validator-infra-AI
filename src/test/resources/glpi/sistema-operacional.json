@@ -1,0 +1,25 @@
+[
+ {
+  "id": 1,
+  "itemtype": "Computer",
+  "items_id": 1,
+  "operatingsystems_id": "Microsoft Windows 11 Pro",
+  "operatingsystemversions_id": "24H2",
+  "operatingsystemservicepacks_id": 0,
+  "operatingsystemarchitectures_id": "64-bit",
+  "operatingsystemkernelversions_id": "10.0.26100",
+  "license_number": null,
+  "licenseid": null,
+  "operatingsystemeditions_id": "Professional",
+  "date_mod": "2026-11-27 14:09:23",
+  "date_creation": "2026-11-27 14:09:23",
+  "is_deleted": 0,
+  "is_dynamic": 1,
+  "entities_id": "Root entity",
+  "is_recursive": 0,
+  "company": null,
+  "owner": null,
+  "hostid": null,
+  "install_date": "2025-03-10"
+ }
+]

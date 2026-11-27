@@ -32,7 +32,7 @@ services:
     logging: *logging
 
   backend:
-    image: brunoliragarcia/validator-backend:${TAG:-1.9.1}
+    image: brunoliragarcia/validator-backend:${TAG:-1.10.0}
     depends_on:
       postgres:
         condition: service_healthy
@@ -53,13 +53,19 @@ services:
       GOOGLE_PLACES_LIMITE_BUSCAS: ${GOOGLE_PLACES_LIMITE_BUSCAS:-150}
       GOOGLE_PLACES_LIMITE_DETALHES: ${GOOGLE_PLACES_LIMITE_DETALHES:-150}
       GOOGLE_PLACES_LIMITE_FOTOS: ${GOOGLE_PLACES_LIMITE_FOTOS:-30}
+      # TI Interna (GLPI). Faltando qualquer um, o módulo fica desligado.
+      GLPI_URL: ${GLPI_URL:-}
+      GLPI_APP_TOKEN: ${GLPI_APP_TOKEN:-}
+      GLPI_USER_TOKEN: ${GLPI_USER_TOKEN:-}
+    # O GLPI roda no próprio servidor, fora desta stack: host.docker.internal aponta para o host
+    extra_hosts: ["host.docker.internal:host-gateway"]
     volumes:
       - fotos:/app/storage/fotos
     restart: unless-stopped
     logging: *logging
 
   frontend:
-    image: brunoliragarcia/validator-frontend:${TAG:-1.9.1}
+    image: brunoliragarcia/validator-frontend:${TAG:-1.10.0}
     depends_on:
       backend:
         condition: service_healthy
