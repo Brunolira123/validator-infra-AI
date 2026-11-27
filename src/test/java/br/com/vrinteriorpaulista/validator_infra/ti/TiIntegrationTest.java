@@ -3,6 +3,7 @@ package br.com.vrinteriorpaulista.validator_infra.ti;
 import br.com.vrinteriorpaulista.validator_infra.config.IntegrationTest;
 import br.com.vrinteriorpaulista.validator_infra.entity.Usuario;
 import br.com.vrinteriorpaulista.validator_infra.enums.Perfil;
+import br.com.vrinteriorpaulista.validator_infra.exception.ServicoIndisponivelException;
 import br.com.vrinteriorpaulista.validator_infra.repository.UsuarioRepository;
 import br.com.vrinteriorpaulista.validator_infra.ti.glpi.DadoGlpi;
 import br.com.vrinteriorpaulista.validator_infra.ti.glpi.GlpiClient;
@@ -62,7 +63,8 @@ class TiIntegrationTest {
     void setUp() throws Exception {
         admin = token("admin", "admin");
         when(glpi.computadores()).thenReturn(new DadoGlpi<>(Fixtures.computadores(), true, LIDO_EM));
-        when(glpi.fichas(any())).thenAnswer(i -> Map.of(1, new DadoGlpi<>(Fixtures.ficha(), true, LIDO_EM)));
+        when(glpi.inventarios(any())).thenAnswer(i -> Map.of(1, new DadoGlpi<>(Fixtures.json("ficha.json"), true, LIDO_EM)));
+        when(glpi.sistemasOperacionais()).thenAnswer(i -> new DadoGlpi<>(Fixtures.sistemasLote(), true, LIDO_EM));
         when(glpi.ficha(1)).thenAnswer(i -> new DadoGlpi<>(Fixtures.ficha(), true, LIDO_EM));
     }
 
@@ -108,7 +110,7 @@ class TiIntegrationTest {
                 .andExpect(jsonPath("$.itens[0].usuario").value("joao.silva"))
                 .andExpect(jsonPath("$.itens[0].usuarioOrigem").value("LOGADO"))
                 .andExpect(jsonPath("$.itens[0].ultimaColeta").value("2026-11-27T11:09:23"))
-                .andExpect(jsonPath("$.itens[0].sistema").value("Microsoft Windows 11 Pro 24H2"))
+                .andExpect(jsonPath("$.itens[0].sistema").value("Microsoft Windows 11 Pro 25H2"))
                 .andExpect(jsonPath("$.itens[0].discoUsoPct").value(92))
                 .andExpect(jsonPath("$.itens[0].status").value("PROBLEMA"))
                 .andExpect(jsonPath("$.itens[0].alertas[0].tipo").value("DISCO_CHEIO"))
@@ -129,13 +131,25 @@ class TiIntegrationTest {
 
     @Test
     void fichaSemFichaNoCacheMostraSoOCabecalho() throws Exception {
-        when(glpi.fichas(any())).thenAnswer(i -> Map.of(1, new DadoGlpi<>(null, false, null)));
+        when(glpi.inventarios(any())).thenAnswer(i -> Map.of(1, new DadoGlpi<>(null, false, null)));
 
         mockMvc.perform(get("/api/ti/equipamentos").header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.fonteDisponivel").value(false))
                 .andExpect(jsonPath("$.itens[0].nome").value("NOTE FINANCEIRO 01"))
+                .andExpect(jsonPath("$.itens[0].sistema").value("Microsoft Windows 11 Pro 25H2"))
                 .andExpect(jsonPath("$.itens[0].discoUsoPct").doesNotExist());
+    }
+
+    @Test
+    void listaSemOSoDoLoteSaiSemSistema() throws Exception {
+        when(glpi.sistemasOperacionais()).thenThrow(new ServicoIndisponivelException("GLPI indisponível", null));
+
+        mockMvc.perform(get("/api/ti/equipamentos").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fonteDisponivel").value(false))
+                .andExpect(jsonPath("$.itens[0].sistema").doesNotExist())
+                .andExpect(jsonPath("$.itens[0].discoUsoPct").value(92));
     }
 
     @Test
@@ -151,8 +165,8 @@ class TiIntegrationTest {
                 .andExpect(jsonPath("$.discos[0].pontoMontagem").value("C:"))
                 .andExpect(jsonPath("$.discos[0].usoPct").value(92))
                 .andExpect(jsonPath("$.discos[0].criptografia.ferramenta").value("BitLocker"))
-                .andExpect(jsonPath("$.sistemaOperacional.versao").value("24H2"))
-                .andExpect(jsonPath("$.antivirus[0].nome").value("Microsoft Defender"))
+                .andExpect(jsonPath("$.sistemaOperacional.versao").value("25H2"))
+                .andExpect(jsonPath("$.antivirus[0].nome").value("Windows Defender"))
                 .andExpect(jsonPath("$.rede[*].nome", not(hasItem(containsString("OpenVPN")))))
                 .andExpect(jsonPath("$.aquisicao.notaFiscal").doesNotExist())
                 .andExpect(jsonPath("$.softwaresOcultos").value(61))

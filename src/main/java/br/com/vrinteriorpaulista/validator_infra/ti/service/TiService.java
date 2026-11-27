@@ -1,5 +1,6 @@
 package br.com.vrinteriorpaulista.validator_infra.ti.service;
 
+import br.com.vrinteriorpaulista.validator_infra.exception.ServicoIndisponivelException;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.AlertaTi;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.AlertasResponse;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.BuscaSoftwaresResponse;
@@ -27,8 +28,11 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Monta lista, ficha, alertas e busca de softwares a partir do GLPI. A lista lê a ficha de cada computador (com
- * cache de 5 min cada): disco, garantia e softwares só vêm nela, e os alertas dependem deles.
+ * Monta lista, ficha, alertas e busca de softwares a partir do GLPI.
+ * <p>
+ * Lista (sem cache): GET /Computer, GET /Item_OperatingSystem (SO de todos numa chamada) e GET /Computer/{id} de cada
+ * computador, este ainda necessário porque disco, garantia e softwares, de que os alertas dependem, só vêm nele.
+ * Antivírus só na ficha. Cada resposta tem cache de 5 min.
  */
 @Service
 public class TiService {
@@ -116,30 +120,45 @@ public class TiService {
         List<JsonNode> computadores = MapeadorGlpi.itens(lista.dados()).stream()
                 .filter(c -> c.path("is_template").asInt(0) != 1 && c.path("is_deleted").asInt(0) != 1)
                 .toList();
-        Map<Integer, DadoGlpi<FichaGlpi>> fichas = glpi.fichas(computadores.stream().map(c -> c.path("id").asInt(0)).toList());
+        Map<Integer, DadoGlpi<JsonNode>> inventarios =
+                glpi.inventarios(computadores.stream().map(c -> c.path("id").asInt(0)).toList());
 
         boolean fonteDisponivel = lista.fonteDisponivel();
         Instant atualizadoEm = lista.atualizadoEm();
+        Map<Integer, List<JsonNode>> sistemas;
+        try {
+            DadoGlpi<JsonNode> lote = glpi.sistemasOperacionais();
+            sistemas = MapeadorGlpi.sistemasPorComputador(lote.dados());
+            fonteDisponivel &= lote.fonteDisponivel();
+            atualizadoEm = maisAntigo(atualizadoEm, lote.atualizadoEm());
+        } catch (ServicoIndisponivelException e) {
+            sistemas = Map.of(); // a lista sai sem o SO, marcada como fonte indisponível
+            fonteDisponivel = false;
+        }
+
         LocalDateTime agora = LocalDateTime.now(clock);
         List<Avaliado> itens = new ArrayList<>();
         for (JsonNode c : computadores) {
-            DadoGlpi<FichaGlpi> f = fichas.get(c.path("id").asInt(0));
-            FichaGlpi ficha = f != null ? f.dados() : null;
-            if (ficha == null && f != null && f.fonteDisponivel()) {
+            int id = c.path("id").asInt(0);
+            DadoGlpi<JsonNode> inv = inventarios.get(id);
+            JsonNode inventario = inv != null ? inv.dados() : null;
+            if (inventario == null && inv != null && inv.fonteDisponivel()) {
                 continue; // excluído no GLPI depois que a lista foi lida
             }
-            if (ficha == null) {
+            if (inventario == null) {
                 fonteDisponivel = false;
             } else {
-                fonteDisponivel &= f.fonteDisponivel();
-                if (f.atualizadoEm().isBefore(atualizadoEm)) {
-                    atualizadoEm = f.atualizadoEm();
-                }
+                fonteDisponivel &= inv.fonteDisponivel();
+                atualizadoEm = maisAntigo(atualizadoEm, inv.atualizadoEm());
             }
-            itens.add(avaliar(mapeador.mapear(c, ficha), agora));
+            itens.add(avaliar(mapeador.mapearNaLista(c, inventario, sistemas.getOrDefault(id, List.of())), agora));
         }
         itens.sort(Comparator.comparing((Avaliado a) -> a.equipamento().nome(), POR_NOME));
         return new Carga(fonteDisponivel, atualizadoEm, itens);
+    }
+
+    private static Instant maisAntigo(Instant a, Instant b) {
+        return b != null && b.isBefore(a) ? b : a;
     }
 
     private Avaliado avaliar(EquipamentoGlpi e, LocalDateTime agora) {

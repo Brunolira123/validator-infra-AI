@@ -1,0 +1,161 @@
+[
+ {
+  "id": 1,
+  "items_id": "NOTE FINANCEIRO 01",
+  "itemtype": "Computer",
+  "operatingsystems_id": "Microsoft Windows 11 Pro",
+  "operatingsystemversions_id": "25H2",
+  "operatingsystemservicepacks_id": "26200.9974",
+  "operatingsystemarchitectures_id": "64-bit",
+  "operatingsystemkernelversions_id": "10.0.26200",
+  "license_number": "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX",
+  "licenseid": "00000-00000-00000-AAOEM",
+  "company": null,
+  "owner": "joao.silva",
+  "hostid": null,
+  "operatingsystemeditions_id": 0,
+  "date_mod": "2026-11-27 14:09:23",
+  "date_creation": "2026-11-27 14:09:23",
+  "is_deleted": 0,
+  "is_dynamic": 1,
+  "entities_id": "Root entity",
+  "is_recursive": 0,
+  "install_date": "2025-05-19",
+  "links": [
+   {
+    "rel": "Computer",
+    "href": "http://localhost/api.php/v1/Computer/1"
+   },
+   {
+    "rel": "OperatingSystem",
+    "href": "http://localhost/api.php/v1/OperatingSystem/1"
+   },
+   {
+    "rel": "OperatingSystemVersion",
+    "href": "http://localhost/api.php/v1/OperatingSystemVersion/1"
+   },
+   {
+    "rel": "OperatingSystemServicePack",
+    "href": "http://localhost/api.php/v1/OperatingSystemServicePack/1"
+   },
+   {
+    "rel": "OperatingSystemArchitecture",
+    "href": "http://localhost/api.php/v1/OperatingSystemArchitecture/1"
+   },
+   {
+    "rel": "OperatingSystemKernelVersion",
+    "href": "http://localhost/api.php/v1/OperatingSystemKernelVersion/1"
+   },
+   {
+    "rel": "Entity",
+    "href": "http://localhost/api.php/v1/Entity/0"
+   }
+  ]
+ },
+ {
+  "id": 2,
+  "items_id": "RECEPCAO 02",
+  "itemtype": "Computer",
+  "operatingsystems_id": "Microsoft Windows 10 Pro",
+  "operatingsystemversions_id": "22H2",
+  "operatingsystemservicepacks_id": "19045.6456",
+  "operatingsystemarchitectures_id": "64-bit",
+  "operatingsystemkernelversions_id": "10.0.19045",
+  "license_number": "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX",
+  "licenseid": "00000-00000-00000-AAOEM",
+  "company": null,
+  "owner": "maria.souza",
+  "hostid": null,
+  "operatingsystemeditions_id": 0,
+  "date_mod": "2026-11-27 14:09:23",
+  "date_creation": "2026-11-27 14:09:23",
+  "is_deleted": 0,
+  "is_dynamic": 1,
+  "entities_id": "Root entity",
+  "is_recursive": 0,
+  "install_date": "2023-02-14",
+  "links": [
+   {
+    "rel": "Computer",
+    "href": "http://localhost/api.php/v1/Computer/2"
+   },
+   {
+    "rel": "OperatingSystem",
+    "href": "http://localhost/api.php/v1/OperatingSystem/1"
+   },
+   {
+    "rel": "OperatingSystemVersion",
+    "href": "http://localhost/api.php/v1/OperatingSystemVersion/1"
+   },
+   {
+    "rel": "OperatingSystemServicePack",
+    "href": "http://localhost/api.php/v1/OperatingSystemServicePack/1"
+   },
+   {
+    "rel": "OperatingSystemArchitecture",
+    "href": "http://localhost/api.php/v1/OperatingSystemArchitecture/1"
+   },
+   {
+    "rel": "OperatingSystemKernelVersion",
+    "href": "http://localhost/api.php/v1/OperatingSystemKernelVersion/1"
+   },
+   {
+    "rel": "Entity",
+    "href": "http://localhost/api.php/v1/Entity/0"
+   }
+  ]
+ },
+ {
+  "id": 3,
+  "items_id": "RECEPCAO 02",
+  "itemtype": "Computer",
+  "operatingsystems_id": "Microsoft Windows 8.1 Pro",
+  "operatingsystemversions_id": 0,
+  "operatingsystemservicepacks_id": "19045.6456",
+  "operatingsystemarchitectures_id": "64-bit",
+  "operatingsystemkernelversions_id": "10.0.19045",
+  "license_number": "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX",
+  "licenseid": "00000-00000-00000-AAOEM",
+  "company": null,
+  "owner": "maria.souza",
+  "hostid": null,
+  "operatingsystemeditions_id": 0,
+  "date_mod": "2026-11-27 14:09:23",
+  "date_creation": "2026-11-27 14:09:23",
+  "is_deleted": 1,
+  "is_dynamic": 1,
+  "entities_id": "Root entity",
+  "is_recursive": 0,
+  "install_date": "2023-02-14",
+  "links": [
+   {
+    "rel": "Computer",
+    "href": "http://localhost/api.php/v1/Computer/2"
+   },
+   {
+    "rel": "OperatingSystem",
+    "href": "http://localhost/api.php/v1/OperatingSystem/1"
+   },
+   {
+    "rel": "OperatingSystemVersion",
+    "href": "http://localhost/api.php/v1/OperatingSystemVersion/1"
+   },
+   {
+    "rel": "OperatingSystemServicePack",
+    "href": "http://localhost/api.php/v1/OperatingSystemServicePack/1"
+   },
+   {
+    "rel": "OperatingSystemArchitecture",
+    "href": "http://localhost/api.php/v1/OperatingSystemArchitecture/1"
+   },
+   {
+    "rel": "OperatingSystemKernelVersion",
+    "href": "http://localhost/api.php/v1/OperatingSystemKernelVersion/1"
+   },
+   {
+    "rel": "Entity",
+    "href": "http://localhost/api.php/v1/Entity/0"
+   }
+  ]
+ }
+]

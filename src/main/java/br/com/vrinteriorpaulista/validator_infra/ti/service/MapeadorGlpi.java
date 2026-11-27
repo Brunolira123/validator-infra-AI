@@ -27,11 +27,13 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -55,6 +57,9 @@ public class MapeadorGlpi {
             "openvpn|tap-windows|\\btap\\b|hyper-v|vethernet|loopback|wan miniport|virtualbox|vmware|wintun",
             Pattern.CASE_INSENSITIVE);
 
+    /** .../Computer/12 no href dos links do GLPI. */
+    private static final Pattern ID_NO_LINK = Pattern.compile("/Computer/(\\d+)$");
+
     private final ZoneId fusoGlpi;
     private final ZoneId fuso;
     private final Set<String> categoriasOcultas;
@@ -74,17 +79,65 @@ public class MapeadorGlpi {
     }
 
     /**
+     * Ficha completa.
+     *
      * @param daLista o computador como veio em GET /Computer (usado só se não houver ficha)
      * @param ficha   null quando a ficha não pôde ser lida
      */
     public EquipamentoGlpi mapear(JsonNode daLista, FichaGlpi ficha) {
-        JsonNode c = ficha != null ? ficha.computador() : daLista;
+        return ficha == null ? mapear(daLista, null, List.of(), null)
+                : mapear(daLista, ficha.computador(), itens(ficha.sistemas()), ficha.antivirus());
+    }
+
+    /**
+     * Item da lista: SO vem da chamada global (ver {@link #sistemasPorComputador}), sem antivírus.
+     *
+     * @param inventario GET /Computer/{id} completo; null quando não pôde ser lido
+     * @param sistemas   linhas de Item_OperatingSystem deste computador
+     */
+    public EquipamentoGlpi mapearNaLista(JsonNode daLista, JsonNode inventario, List<JsonNode> sistemas) {
+        return mapear(daLista, inventario, sistemas, null);
+    }
+
+    /**
+     * Agrupa o resultado de GET /Item_OperatingSystem por id do computador. Com expand_dropdowns, items_id traz o
+     * nome do computador (que pode se repetir), então o id sai do link rel=Computer; items_id numérico também vale.
+     */
+    public static Map<Integer, List<JsonNode>> sistemasPorComputador(JsonNode lote) {
+        Map<Integer, List<JsonNode>> porId = new HashMap<>();
+        for (JsonNode so : itens(lote)) {
+            if (!"Computer".equals(texto(so, "itemtype"))) continue;
+            Integer id = idDoComputador(so);
+            if (id != null) {
+                porId.computeIfAbsent(id, k -> new ArrayList<>()).add(so);
+            }
+        }
+        return porId;
+    }
+
+    private static Integer idDoComputador(JsonNode so) {
+        JsonNode items = so.get("items_id");
+        if (items != null && items.isIntegralNumber() && items.asInt(0) > 0) {
+            return items.asInt(0);
+        }
+        for (JsonNode link : itens(so.path("links"))) {
+            if (!"Computer".equals(texto(link, "rel"))) continue;
+            Matcher m = ID_NO_LINK.matcher(link.path("href").asString(""));
+            if (m.find()) {
+                return Integer.valueOf(m.group(1));
+            }
+        }
+        return null;
+    }
+
+    private EquipamentoGlpi mapear(JsonNode daLista, JsonNode inventario, List<JsonNode> sistemas, JsonNode antivirus) {
+        JsonNode c = inventario != null ? inventario : daLista;
         String atribuido = texto(c, "users_id");
         String logado = usuarioLogado(texto(c, "contact"));
         String usuario = atribuido != null ? atribuido : logado;
         OrigemUsuario origem = atribuido != null ? OrigemUsuario.GLPI : logado != null ? OrigemUsuario.LOGADO : null;
 
-        boolean comFicha = ficha != null;
+        boolean comFicha = inventario != null;
         return new EquipamentoGlpi(
                 c.path("id").asInt(0),
                 texto(c, "name"),
@@ -101,8 +154,8 @@ public class MapeadorGlpi {
                 dataHora(c, "last_boot"),
                 comFicha ? hardware(c.path("_devices")) : null,
                 comFicha ? volumes(c.path("_disks")) : List.of(),
-                comFicha ? sistemaOperacional(ficha.sistemas()) : null,
-                comFicha ? antivirus(ficha.antivirus()) : List.of(),
+                sistemaOperacional(sistemas),
+                antivirus(antivirus),
                 comFicha ? rede(c.path("_networkports")) : List.of(),
                 comFicha ? aquisicao(c.path("_infocoms")) : null,
                 comFicha ? softwares(c.path("_softwares")) : null);
@@ -197,13 +250,15 @@ public class MapeadorGlpi {
 
     // ---- Sistema operacional e antivírus ----
 
-    private SistemaOperacional sistemaOperacional(JsonNode sistemas) {
-        for (JsonNode so : itens(sistemas)) {
+    private SistemaOperacional sistemaOperacional(List<JsonNode> sistemas) {
+        for (JsonNode so : sistemas) {
             if (so.path("is_deleted").asInt(0) == 1) continue;
+            // license_number/licenseid (chave do Windows) ficam de fora de propósito
             return new SistemaOperacional(
                     texto(so, "operatingsystems_id"),
                     texto(so, "operatingsystemversions_id"),
                     texto(so, "operatingsystemeditions_id"),
+                    texto(so, "operatingsystemservicepacks_id"),
                     texto(so, "operatingsystemarchitectures_id"),
                     texto(so, "operatingsystemkernelversions_id"),
                     data(so, "install_date"));

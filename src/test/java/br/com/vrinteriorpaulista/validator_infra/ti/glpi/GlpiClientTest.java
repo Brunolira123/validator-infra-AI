@@ -43,6 +43,7 @@ class GlpiClientTest {
     private static final String FICHA = BASE + "/Computer/1?expand_dropdowns=true&with_devices=true&with_disks=true"
             + "&with_softwares=true&with_infocoms=true&with_networkports=true";
     private static final String SISTEMAS = BASE + "/Computer/1/Item_OperatingSystem?expand_dropdowns=true";
+    private static final String SISTEMAS_LOTE = BASE + "/Item_OperatingSystem?range=0-999&expand_dropdowns=true";
     private static final String ANTIVIRUS = BASE + "/Computer/1/ItemAntivirus?expand_dropdowns=true";
     private static final Instant INICIO = Instant.parse("2026-11-27T15:00:00Z");
 
@@ -221,7 +222,7 @@ class GlpiClientTest {
 
         assertThat(primeira.dados().computador().path("name").asString()).isEqualTo("NOTE FINANCEIRO 01");
         assertThat(primeira.dados().sistemas().get(0).path("operatingsystems_id").asString()).isEqualTo("Microsoft Windows 11 Pro");
-        assertThat(primeira.dados().antivirus().get(0).path("name").asString()).isEqualTo("Microsoft Defender");
+        assertThat(primeira.dados().antivirus().get(0).path("name").asString()).isEqualTo("Windows Defender");
         assertThat(segunda.dados()).isSameAs(primeira.dados());
         servidor.verify();
     }
@@ -257,17 +258,50 @@ class GlpiClientTest {
     }
 
     @Test
-    void fichasEmLoteDevolvemVazioQuandoOGlpiFalhaSemCache() {
+    void inventariosEmLoteDevolvemVazioQuandoOGlpiFalhaSemCache() {
         montar(false);
         servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
         servidor.expect(once(), requestTo(FICHA)).andRespond(withServerError());
-        servidor.expect(once(), requestTo(SISTEMAS)).andRespond(json("[]"));
-        servidor.expect(once(), requestTo(ANTIVIRUS)).andRespond(json("[]"));
 
-        Map<Integer, DadoGlpi<FichaGlpi>> fichas = glpi.fichas(List.of(1));
+        Map<Integer, DadoGlpi<JsonNode>> inventarios = glpi.inventarios(List.of(1));
 
-        assertThat(fichas.get(1).dados()).isNull();
-        assertThat(fichas.get(1).fonteDisponivel()).isFalse();
+        assertThat(inventarios.get(1).dados()).isNull();
+        assertThat(inventarios.get(1).fonteDisponivel()).isFalse();
+        servidor.verify();
+    }
+
+    @Test
+    void inventarioDaListaSoChamaOComputadorEAproveitaAFicha() {
+        montar(false);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(once(), requestTo(FICHA)).andRespond(json(Fixtures.texto("ficha.json")));
+        servidor.expect(once(), requestTo(SISTEMAS)).andRespond(json(Fixtures.texto("sistema-operacional.json")));
+        servidor.expect(once(), requestTo(ANTIVIRUS)).andRespond(json(Fixtures.texto("antivirus.json")));
+
+        glpi.ficha(1);
+        // dentro dos 5 min, a lista usa o Computer/1 que a ficha acabou de ler: nenhuma chamada a mais
+        DadoGlpi<JsonNode> inventario = glpi.inventarios(List.of(1)).get(1);
+
+        assertThat(inventario.dados().path("name").asString()).isEqualTo("NOTE FINANCEIRO 01");
+        servidor.verify();
+    }
+
+    // ---- SO de todos os computadores ----
+
+    @Test
+    void sistemasEmLoteNumaChamadaComCache() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(once(), requestTo(SISTEMAS_LOTE)).andExpect(method(GET)).andExpect(header("Session-Token", "sessao-1"))
+                .andRespond(json(Fixtures.texto("sistemas-lote.json")));
+
+        DadoGlpi<JsonNode> primeira = glpi.sistemasOperacionais();
+        relogio.avancar(Duration.ofMinutes(4));
+        DadoGlpi<JsonNode> segunda = glpi.sistemasOperacionais();
+
+        assertThat(primeira.dados()).hasSize(3);
+        assertThat(segunda.dados()).isSameAs(primeira.dados());
+        servidor.verify();
     }
 
     // ---- Apoio ----

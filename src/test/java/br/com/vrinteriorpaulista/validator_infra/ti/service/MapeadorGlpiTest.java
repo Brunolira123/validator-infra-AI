@@ -2,8 +2,10 @@ package br.com.vrinteriorpaulista.validator_infra.ti.service;
 
 import br.com.vrinteriorpaulista.validator_infra.ti.Fixtures;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.AlertaTi;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse.Antivirus;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse.InterfaceRede;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse.PenteMemoria;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse.SistemaOperacional;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse.Software;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse.StatusCriptografia;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse.Volume;
@@ -20,6 +22,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
@@ -73,7 +76,7 @@ class MapeadorGlpiTest {
         assertThat(e.ultimaColeta()).isEqualTo(LocalDateTime.of(2026, 11, 27, 11, 9, 23));
         // last_boot vem do agente no horário local, sem conversão
         assertThat(e.ultimoBoot()).isEqualTo(LocalDateTime.of(2026, 11, 27, 8, 31, 22));
-        assertThat(e.sistema()).isEqualTo("Microsoft Windows 11 Pro 24H2");
+        assertThat(e.sistema()).isEqualTo("Microsoft Windows 11 Pro 25H2");
     }
 
     @Test
@@ -246,17 +249,37 @@ class MapeadorGlpiTest {
     void sistemaOperacionalEAntivirus() {
         EquipamentoGlpi e = amostra();
 
-        assertThat(e.sistemaOperacional().nome()).isEqualTo("Microsoft Windows 11 Pro");
-        assertThat(e.sistemaOperacional().versao()).isEqualTo("24H2");
-        assertThat(e.sistemaOperacional().edicao()).isEqualTo("Professional");
-        assertThat(e.sistemaOperacional().arquitetura()).isEqualTo("64-bit");
-        assertThat(e.sistemaOperacional().kernel()).isEqualTo("10.0.26100");
-        assertThat(e.sistemaOperacional().instaladoEm()).isEqualTo(LocalDate.of(2025, 3, 10));
-        assertThat(e.antivirus()).singleElement().satisfies(a -> {
-            assertThat(a.nome()).isEqualTo("Microsoft Defender");
-            assertThat(a.ativo()).isTrue();
-            assertThat(a.atualizado()).isTrue();
-        });
+        // Formato real: edição vem 0 (vazia) no Windows; o build completo vem no campo de service pack
+        assertThat(e.sistemaOperacional()).isEqualTo(new SistemaOperacional("Microsoft Windows 11 Pro", "25H2", null,
+                "26200.9974", "64-bit", "10.0.26200", LocalDate.of(2025, 5, 19)));
+        assertThat(e.antivirus()).containsExactly(new Antivirus("Windows Defender", "Microsoft Corporation",
+                "4.18.26100.4", "1.463.493.0", true, true, null));
+    }
+
+    @Test
+    void sistemasEmLoteAgrupadosPeloIdDoLink() {
+        // items_id vem com o nome do computador; o id sai do link rel=Computer
+        Map<Integer, List<JsonNode>> porId = MapeadorGlpi.sistemasPorComputador(Fixtures.sistemasLote());
+
+        assertThat(porId).containsOnlyKeys(1, 2);
+        assertThat(porId.get(1)).singleElement().extracting(so -> so.path("items_id").asString()).isEqualTo("NOTE FINANCEIRO 01");
+        assertThat(porId.get(2)).hasSize(2); // a linha excluída fica; quem a ignora é o mapeamento
+    }
+
+    @Test
+    void itemDaListaUsaOSoDoLoteESemAntivirus() {
+        Map<Integer, List<JsonNode>> porId = MapeadorGlpi.sistemasPorComputador(Fixtures.sistemasLote());
+        JsonNode daLista = Fixtures.computadores().get(0);
+
+        EquipamentoGlpi e = mapeador.mapearNaLista(daLista, Fixtures.json("ficha.json"), porId.get(1));
+        assertThat(e.sistema()).isEqualTo("Microsoft Windows 11 Pro 25H2");
+        assertThat(e.discoUsoPct()).isEqualTo(92);
+        assertThat(e.antivirus()).isEmpty();
+
+        // Sem o inventário, o SO do lote aparece do mesmo jeito
+        assertThat(mapeador.mapearNaLista(daLista, null, porId.get(1)).sistema()).isEqualTo("Microsoft Windows 11 Pro 25H2");
+        // Linha excluída é ignorada
+        assertThat(mapeador.mapearNaLista(daLista, null, porId.get(2)).sistema()).isEqualTo("Microsoft Windows 10 Pro 22H2");
     }
 
     @Test

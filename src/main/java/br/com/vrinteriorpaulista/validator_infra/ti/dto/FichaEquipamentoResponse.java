@@ -55,8 +55,9 @@ public record FichaEquipamentoResponse(
 
     public record Criptografia(StatusCriptografia status, String ferramenta, String algoritmo) {}
 
-    public record SistemaOperacional(String nome, String versao, String edicao, String arquitetura, String kernel,
-                                     LocalDate instaladoEm) {}
+    /** build: no Windows o agente grava o build completo (ex.: 26200.9974) no campo de service pack do GLPI. */
+    public record SistemaOperacional(String nome, String versao, String edicao, String build, String arquitetura,
+                                     String kernel, LocalDate instaladoEm) {}
 
     public record Antivirus(String nome, String fabricante, String versao, String versaoAssinatura, Boolean ativo,
                             Boolean atualizado, LocalDate expiraEm) {}

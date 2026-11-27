@@ -38,7 +38,8 @@ import java.util.function.Supplier;
  * Sessão: /initSession com App-Token + user_token; o Session-Token é reaproveitado e, num 401, uma sessão nova é
  * aberta uma única vez. Os tokens nunca vão para o log.
  * <p>
- * Cache em memória de 5 min para a lista e para cada ficha. Se o GLPI falhar, vale o último cache (mesmo vencido)
+ * Cache em memória de 5 min para a lista, para o SO de todos os computadores, para o inventário de cada um e para cada
+ * ficha. Se o GLPI falhar, vale o último cache (mesmo vencido)
  * com fonteDisponivel=false; sem cache, 503. GLPI inacessível (conexão recusada ou timeout) faz esperar 1 min antes
  * de tentar de novo, para a tela não pagar o timeout de cada ficha enquanto ele estiver fora.
  */
@@ -52,7 +53,7 @@ public class GlpiClient {
     static final Duration VALIDADE_CACHE = Duration.ofMinutes(5);
     static final Duration ESPERA_APOS_FALHA = Duration.ofMinutes(1);
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
-    /** Fichas lidas ao mesmo tempo na montagem da lista (cada uma são 3 chamadas). */
+    /** Inventários lidos ao mesmo tempo na montagem da lista. */
     private static final int FICHAS_EM_PARALELO = 4;
 
     static final String SEM_PERMISSAO = "ERROR_RIGHT_MISSING";
@@ -62,6 +63,9 @@ public class GlpiClient {
     static final String URI_FICHA = "/Computer/{id}?expand_dropdowns=true&with_devices=true&with_disks=true"
             + "&with_softwares=true&with_infocoms=true&with_networkports=true";
     static final String URI_SISTEMAS = "/Computer/{id}/Item_OperatingSystem?expand_dropdowns=true";
+    /** SO de todos os itens numa chamada só (conferido no GLPI 11: responde 200 com o perfil Observer). */
+    static final String URI_SISTEMAS_LOTE = "/Item_OperatingSystem?range=0-999&expand_dropdowns=true";
+    /** ItemAntivirus é o nome no GLPI 11; ComputerAntivirus (GLPI 10) ainda responde, mas é o legado. */
     static final String URI_ANTIVIRUS = "/Computer/{id}/ItemAntivirus?expand_dropdowns=true";
 
     private final RestClient restClient;
@@ -77,6 +81,8 @@ public class GlpiClient {
     private String sessionToken;
     private volatile Instant indisponivelAte;
     private volatile Entrada<JsonNode> lista;
+    private volatile Entrada<JsonNode> sistemasLote;
+    private final Map<Integer, Entrada<JsonNode>> inventarios = new ConcurrentHashMap<>();
     private final Map<Integer, Entrada<FichaGlpi>> fichas = new ConcurrentHashMap<>();
 
     @Autowired
@@ -120,22 +126,45 @@ public class GlpiClient {
         return obter(lista, () -> get(URI_LISTA), e -> lista = e, "a lista de computadores");
     }
 
-    /** @throws EntityNotFoundException se o computador não existe no GLPI */
+    /**
+     * Item_OperatingSystem de todos os itens (array). Com expand_dropdowns, items_id vem com o NOME do computador; o
+     * id fica no link rel=Computer.
+     */
+    public DadoGlpi<JsonNode> sistemasOperacionais() {
+        return obter(sistemasLote, () -> get(URI_SISTEMAS_LOTE), e -> sistemasLote = e, "o SO dos computadores");
+    }
+
+    /**
+     * GET /Computer/{id} completo (devices, discos, softwares, infocoms, rede), sem SO e antivírus: é o que a lista e
+     * os alertas usam.
+     *
+     * @throws EntityNotFoundException se o computador não existe no GLPI
+     */
+    public DadoGlpi<JsonNode> inventario(int id) {
+        return obter(inventarios.get(id), () -> get(URI_FICHA, id), e -> inventarios.put(id, e),
+                "o inventário do computador " + id);
+    }
+
+    /**
+     * Ficha completa (inventário + SO + antivírus, três chamadas em paralelo).
+     *
+     * @throws EntityNotFoundException se o computador não existe no GLPI
+     */
     public DadoGlpi<FichaGlpi> ficha(int id) {
         return obter(fichas.get(id), () -> buscarFicha(id), e -> fichas.put(id, e), "a ficha do computador " + id);
     }
 
     /**
-     * Fichas de vários computadores, lidas em paralelo (cada uma com o seu cache). Ficha que não pôde ser lida
-     * nem tinha cache vem com dados null: fonteDisponivel=false se o GLPI falhou, true se o computador sumiu.
+     * Inventários de vários computadores, lidos em paralelo (cada um com o seu cache). O que não pôde ser lido nem
+     * tinha cache vem com dados null: fonteDisponivel=false se o GLPI falhou, true se o computador sumiu.
      */
-    public Map<Integer, DadoGlpi<FichaGlpi>> fichas(Collection<Integer> ids) {
+    public Map<Integer, DadoGlpi<JsonNode>> inventarios(Collection<Integer> ids) {
         exigirConfiguracao();
-        Map<Integer, CompletableFuture<DadoGlpi<FichaGlpi>>> futuros = new LinkedHashMap<>();
+        Map<Integer, CompletableFuture<DadoGlpi<JsonNode>>> futuros = new LinkedHashMap<>();
         for (Integer id : ids) {
-            futuros.put(id, CompletableFuture.supplyAsync(() -> fichaOuVazia(id), poolFichas));
+            futuros.put(id, CompletableFuture.supplyAsync(() -> inventarioOuVazio(id), poolFichas));
         }
-        Map<Integer, DadoGlpi<FichaGlpi>> resultado = new LinkedHashMap<>();
+        Map<Integer, DadoGlpi<JsonNode>> resultado = new LinkedHashMap<>();
         futuros.forEach((id, futuro) -> resultado.put(id, futuro.join()));
         return resultado;
     }
@@ -146,9 +175,9 @@ public class GlpiClient {
         poolSubchamadas.shutdownNow();
     }
 
-    private DadoGlpi<FichaGlpi> fichaOuVazia(int id) {
+    private DadoGlpi<JsonNode> inventarioOuVazio(int id) {
         try {
-            return ficha(id);
+            return inventario(id);
         } catch (EntityNotFoundException e) {
             return new DadoGlpi<>(null, true, null);
         } catch (ServicoIndisponivelException e) {
@@ -163,6 +192,7 @@ public class GlpiClient {
         CompletableFuture<JsonNode> antivirus =
                 CompletableFuture.supplyAsync(() -> opcional(URI_ANTIVIRUS, id, "o antivírus"), poolSubchamadas);
         JsonNode computador = get(URI_FICHA, id);
+        inventarios.put(id, new Entrada<>(computador, clock.instant())); // a lista aproveita
         return new FichaGlpi(computador, aguardar(sistemas), aguardar(antivirus));
     }
 

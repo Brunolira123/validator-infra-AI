@@ -11,8 +11,10 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * Amostras do GLPI 11 em src/test/resources/glpi. computadores.json e ficha.json são respostas reais com série,
- * MAC, nome, contato, UUID, seriais e IPs trocados por valores fictícios. sistema-operacional.json e antivirus.json
- * são sintéticas, no formato do GLPI: a amostra real não trouxe essas duas chamadas.
+ * MAC, nome, contato, UUID, seriais e IPs trocados por valores fictícios. sistema-operacional.json
+ * (Computer/1/Item_OperatingSystem) e antivirus.json (Computer/1/ItemAntivirus) também são reais, com nome, dono e
+ * chave do Windows trocados. sistemas-lote.json é a chamada global Item_OperatingSystem real (1 linha), mais um
+ * computador 2 e uma linha excluída sintéticos para testar a junção por id.
  */
 public final class Fixtures {
 
@@ -36,6 +38,10 @@ public final class Fixtures {
 
     public static JsonNode computadores() {
         return json("computadores.json");
+    }
+
+    public static JsonNode sistemasLote() {
+        return json("sistemas-lote.json");
     }
 
     public static FichaGlpi ficha() {
