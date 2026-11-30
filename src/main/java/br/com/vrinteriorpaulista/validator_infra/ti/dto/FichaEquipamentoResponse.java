@@ -7,18 +7,25 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Ficha completa: o cabeçalho da lista (achatado no mesmo nível) mais o detalhe. Bloco sem dado no GLPI vem com
  * os campos null ou lista vazia, nunca com erro.
  *
+ * @param estadoId         id do estado no GLPI (para o formulário de patrimônio); null sem estado
  * @param softwaresOcultos quantos softwares das categorias de sistema ficaram fora (0 com incluirSistema=true)
+ * @param contagemPorGrupo softwares visíveis por grupo, na ordem de app.ti.softwares-grupos, Outros por último;
+ *                         só grupos com algum software
+ * @param historico        até 20 eventos, do mais novo para o mais antigo: histórico do GLPI e alterações feitas
+ *                         pelo portal numa linha do tempo só
  */
 @JsonPropertyOrder({"fonteDisponivel", "atualizadoEm"})
 public record FichaEquipamentoResponse(
         boolean fonteDisponivel,
         Instant atualizadoEm,
         @JsonUnwrapped EquipamentoResumoResponse equipamento,
+        Integer estadoId,
         Hardware hardware,
         List<Volume> discos,
         SistemaOperacional sistemaOperacional,
@@ -26,10 +33,18 @@ public record FichaEquipamentoResponse(
         List<InterfaceRede> rede,
         Aquisicao aquisicao,
         List<Software> softwares,
-        int softwaresOcultos
+        int softwaresOcultos,
+        Map<String, Integer> contagemPorGrupo,
+        List<EventoHistorico> historico
 ) {
 
-    public record Hardware(Processador processador, Memoria memoria, List<DiscoFisico> discosFisicos, Bateria bateria) {}
+    /**
+     * @param placasVideo sem os adaptadores virtuais (Parsec, Microsoft Basic Display etc.)
+     * @param firmware    BIOS/UEFI; versão e data vêm do modelo do firmware no GLPI
+     * @param monitores   monitores conectados (with_connections); vazio se o GLPI não tiver nenhum ligado ao PC
+     */
+    public record Hardware(Processador processador, Memoria memoria, List<DiscoFisico> discosFisicos, Bateria bateria,
+                           List<PlacaVideo> placasVideo, Firmware firmware, List<Monitor> monitores) {}
 
     public record Processador(String modelo, Integer nucleos, Integer frequenciaMhz) {}
 
@@ -38,18 +53,31 @@ public record FichaEquipamentoResponse(
     /** @param tipo como o GLPI descreve o pente, ex.: "DDR4 - 2667 - SODIMM" */
     public record PenteMemoria(String tipo, Integer tamanhoMb) {}
 
-    public record DiscoFisico(String modelo, Integer capacidadeMb) {}
+    /** @param tipo SSD ou HDD deduzido pelo modelo; null quando o modelo não diz */
+    public record DiscoFisico(String modelo, Integer capacidadeMb, TipoDisco tipo) {}
+
+    public enum TipoDisco { SSD, HDD }
 
     public record Bateria(String modelo, LocalDate fabricadaEm, Integer capacidadeRealMwh) {}
 
+    /** @param memoriaMb null quando o GLPI não informa (0) */
+    public record PlacaVideo(String modelo, Integer memoriaMb) {}
+
+    /** @param data data da versão instalada da BIOS (não a de fabricação do PC) */
+    public record Firmware(String nome, String fabricante, String versao, LocalDate data) {}
+
+    public record Monitor(String nome, String fabricante, BigDecimal polegadas) {}
+
     /**
-     * Volume (partição), tamanhos em MB.
+     * Volume (partição), tamanhos em MB. Volumes com 0 MB não vêm.
      *
-     * @param monitorado false para partições sem letra/ponto de montagem real (recuperação, OEM) e sistemas de
-     *                   arquivos virtuais: aparecem na ficha, mas não entram no discoUsoPct nem no alerta
+     * @param monitorado false para partições sem letra/ponto de montagem real (recuperação, OEM), sistemas de
+     *                   arquivos virtuais e unidades de nuvem: aparecem na ficha, mas não entram no discoUsoPct
+     *                   nem no alerta
+     * @param nuvem      unidade do Google Drive (o espaço mostrado é o do disco local que guarda o cache)
      */
     public record Volume(String nome, String pontoMontagem, String sistemaArquivos, Long totalMb, Long livreMb,
-                         Integer usoPct, boolean monitorado, Criptografia criptografia) {}
+                         Integer usoPct, boolean monitorado, boolean nuvem, Criptografia criptografia) {}
 
     public enum StatusCriptografia { CRIPTOGRAFADO, NAO_CRIPTOGRAFADO, PARCIAL }
 
@@ -62,8 +90,13 @@ public record FichaEquipamentoResponse(
     public record Antivirus(String nome, String fabricante, String versao, String versaoAssinatura, Boolean ativo,
                             Boolean atualizado, LocalDate expiraEm) {}
 
-    /** @param tipo Ethernet, Wifi etc. (o grupo do GLPI sem o prefixo NetworkPort) */
-    public record InterfaceRede(String nome, String tipo, String mac, List<String> ips) {}
+    /**
+     * Só interfaces com algum IP.
+     *
+     * @param tipo Ethernet, Wifi etc. (o grupo do GLPI sem o prefixo NetworkPort)
+     * @param ipv6 sem os link-local (fe80::)
+     */
+    public record InterfaceRede(String nome, String tipo, String mac, List<String> ipv4, List<String> ipv6) {}
 
     /**
      * Dados de compra (infocom do GLPI).
@@ -74,5 +107,6 @@ public record FichaEquipamentoResponse(
                             LocalDate garantiaInicio, Integer garantiaMeses, boolean garantiaVitalicia,
                             LocalDate garantiaAte) {}
 
-    public record Software(String nome, String versao, String categoria) {}
+    /** @param grupo de app.ti.softwares-grupos ("Outros" se nenhum padrão casar) */
+    public record Software(String nome, String versao, String categoria, String grupo) {}
 }

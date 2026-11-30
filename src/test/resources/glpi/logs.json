@@ -1,0 +1,110 @@
+{
+ "201": {
+  "id": 201,
+  "itemtype": "Computer",
+  "items_id": 1,
+  "itemtype_link": "",
+  "linked_action": 20,
+  "user_name": "inventory",
+  "date_mod": "2026-01-10 13:00:00",
+  "id_search_option": 0,
+  "old_value": "",
+  "new_value": ""
+ },
+ "202": {
+  "id": 202,
+  "itemtype": "Computer",
+  "items_id": 1,
+  "itemtype_link": "DeviceHardDrive",
+  "linked_action": 3,
+  "user_name": "inventory",
+  "date_mod": "2026-06-01 18:00:10",
+  "id_search_option": 0,
+  "old_value": "TOSHIBA MQ01ABF050 (3)",
+  "new_value": ""
+ },
+ "203": {
+  "id": 203,
+  "itemtype": "Computer",
+  "items_id": 1,
+  "itemtype_link": "DeviceHardDrive",
+  "linked_action": 1,
+  "user_name": "inventory",
+  "date_mod": "2026-06-01 18:00:40",
+  "id_search_option": 0,
+  "old_value": "",
+  "new_value": "KINGSTON SNV2S50 (2)"
+ },
+ "204": {
+  "id": 204,
+  "itemtype": "Computer",
+  "items_id": 1,
+  "itemtype_link": "DeviceMemory",
+  "linked_action": 1,
+  "user_name": "inventory",
+  "date_mod": "2026-08-12 15:05:00",
+  "id_search_option": 0,
+  "old_value": "",
+  "new_value": "DDR4 - 2667 - SODIMM (1)"
+ },
+ "205": {
+  "id": 205,
+  "itemtype": "Computer",
+  "items_id": 1,
+  "itemtype_link": "Software",
+  "linked_action": 4,
+  "user_name": "inventory",
+  "date_mod": "2026-08-12 15:05:00",
+  "id_search_option": 0,
+  "old_value": "",
+  "new_value": "Google Chrome (12)"
+ },
+ "206": {
+  "id": 206,
+  "itemtype": "Computer",
+  "items_id": 1,
+  "itemtype_link": "",
+  "linked_action": 0,
+  "user_name": "inventory",
+  "date_mod": "2026-09-01 15:00:00",
+  "id_search_option": 7,
+  "old_value": "maria.souza@DESKTOP-TESTE01",
+  "new_value": "joao.silva@DESKTOP-TESTE01"
+ },
+ "207": {
+  "id": 207,
+  "itemtype": "Computer",
+  "items_id": 1,
+  "itemtype_link": "Monitor",
+  "linked_action": 7,
+  "user_name": "inventory",
+  "date_mod": "2026-09-02 12:30:00",
+  "id_search_option": 0,
+  "old_value": "",
+  "new_value": "DELL P2419H (3)"
+ },
+ "208": {
+  "id": 208,
+  "itemtype": "Computer",
+  "items_id": 1,
+  "itemtype_link": "",
+  "linked_action": 0,
+  "user_name": "portal (7)",
+  "date_mod": "2026-11-27 18:00:30",
+  "id_search_option": 6,
+  "old_value": "",
+  "new_value": "000143"
+ },
+ "209": {
+  "id": 209,
+  "itemtype": "Computer",
+  "items_id": 1,
+  "itemtype_link": "NetworkPort",
+  "linked_action": 17,
+  "user_name": "inventory",
+  "date_mod": "2026-09-03 12:00:00",
+  "id_search_option": 0,
+  "old_value": "",
+  "new_value": "Wi-Fi"
+ }
+}

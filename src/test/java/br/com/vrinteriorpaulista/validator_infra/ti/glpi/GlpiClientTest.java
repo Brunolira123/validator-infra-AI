@@ -23,10 +23,13 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.http.HttpMethod.GET;
+import static org.springframework.http.HttpMethod.POST;
+import static org.springframework.http.HttpMethod.PUT;
 import static org.springframework.test.web.client.ExpectedCount.once;
 import static org.springframework.test.web.client.ExpectedCount.times;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.headerDoesNotExist;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withException;
@@ -40,8 +43,13 @@ class GlpiClientTest {
     private static final String BASE = "http://glpi.test/apirest.php";
     private static final String SESSAO = BASE + "/initSession";
     private static final String LISTA = BASE + "/Computer?expand_dropdowns=true&range=0-999";
-    private static final String FICHA = BASE + "/Computer/1?expand_dropdowns=true&with_devices=true&with_disks=true"
+    private static final String INVENTARIO = BASE + "/Computer/1?expand_dropdowns=true&with_devices=true&with_disks=true"
             + "&with_softwares=true&with_infocoms=true&with_networkports=true";
+    private static final String FICHA = INVENTARIO + "&with_logs=true&with_connections=true";
+    private static final String ATUAL = BASE + "/Computer/1?with_infocoms=true";
+    private static final String FORNECEDORES = BASE + "/Supplier?range=0-999";
+    private static final String SEM_DIREITO = "[\"ERROR_GLPI_UPDATE\",[{\"1\":false,"
+            + "\"message\":\"You don't have permission to perform this action.\"}]]";
     private static final String SISTEMAS = BASE + "/Computer/1/Item_OperatingSystem?expand_dropdowns=true";
     private static final String SISTEMAS_LOTE = BASE + "/Item_OperatingSystem?range=0-999&expand_dropdowns=true";
     private static final String ANTIVIRUS = BASE + "/Computer/1/ItemAntivirus?expand_dropdowns=true";
@@ -250,7 +258,8 @@ class GlpiClientTest {
         montar(false);
         servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
         servidor.expect(once(), requestTo(BASE + "/Computer/99?expand_dropdowns=true&with_devices=true&with_disks=true"
-                + "&with_softwares=true&with_infocoms=true&with_networkports=true")).andRespond(withResourceNotFound());
+                + "&with_softwares=true&with_infocoms=true&with_networkports=true&with_logs=true&with_connections=true"))
+                .andRespond(withResourceNotFound());
         servidor.expect(once(), requestTo(BASE + "/Computer/99/Item_OperatingSystem?expand_dropdowns=true")).andRespond(withResourceNotFound());
         servidor.expect(once(), requestTo(BASE + "/Computer/99/ItemAntivirus?expand_dropdowns=true")).andRespond(withResourceNotFound());
 
@@ -261,7 +270,7 @@ class GlpiClientTest {
     void inventariosEmLoteDevolvemVazioQuandoOGlpiFalhaSemCache() {
         montar(false);
         servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
-        servidor.expect(once(), requestTo(FICHA)).andRespond(withServerError());
+        servidor.expect(once(), requestTo(INVENTARIO)).andRespond(withServerError());
 
         Map<Integer, DadoGlpi<JsonNode>> inventarios = glpi.inventarios(List.of(1));
 
@@ -301,6 +310,195 @@ class GlpiClientTest {
 
         assertThat(primeira.dados()).hasSize(3);
         assertThat(segunda.dados()).isSameAs(primeira.dados());
+        servidor.verify();
+    }
+
+    @Test
+    void firmwaresSemDireitoViramListaVazia() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(once(), requestTo(BASE + "/DeviceFirmware?range=0-999&expand_dropdowns=true"))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON)
+                        .body("[\"ERROR_RIGHT_MISSING\",\"You don't have permission to perform this action.\"]"));
+
+        DadoGlpi<JsonNode> firmwares = glpi.firmwares();
+
+        assertThat(firmwares.fonteDisponivel()).isTrue();
+        assertThat(firmwares.dados()).isEmpty();
+        servidor.verify();
+    }
+
+    // ---- Escrita ----
+
+    @Test
+    void atualizaOComputadorComPut() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(once(), requestTo(BASE + "/Computer/1")).andExpect(method(PUT))
+                .andExpect(header("Session-Token", "sessao-1"))
+                .andExpect(jsonPath("$.input.id").value(1))
+                .andExpect(jsonPath("$.input.otherserial").value("000143"))
+                .andExpect(jsonPath("$.input.states_id").value(2))
+                .andRespond(json("[{\"1\":true,\"message\":\"\"}]"));
+
+        glpi.atualizarComputador(1, Map.of("otherserial", "000143", "states_id", 2));
+
+        servidor.verify();
+    }
+
+    @Test
+    void criaAInfocomQuandoOComputadorNaoTem() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(once(), requestTo(BASE + "/Infocom")).andExpect(method(POST))
+                .andExpect(jsonPath("$.input.itemtype").value("Computer"))
+                .andExpect(jsonPath("$.input.items_id").value(1))
+                .andExpect(jsonPath("$.input.buy_date").value("2023-03-15"))
+                .andExpect(jsonPath("$.input.warranty_duration").value(36))
+                .andExpect(jsonPath("$.input.id").doesNotExist())
+                .andRespond(withStatus(HttpStatus.CREATED).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"id\":7,\"message\":\"\"}"));
+
+        int id = glpi.gravarInfocom(1, null, new java.util.LinkedHashMap<>(Map.of("buy_date", "2023-03-15", "warranty_duration", 36)));
+
+        assertThat(id).isEqualTo(7);
+        servidor.verify();
+    }
+
+    @Test
+    void atualizaAInfocomQuandoJaExiste() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(once(), requestTo(BASE + "/Infocom/7")).andExpect(method(PUT))
+                .andExpect(jsonPath("$.input.id").value(7))
+                .andExpect(jsonPath("$.input.value").value(5890.0))
+                .andExpect(jsonPath("$.input.warranty_date").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.input.itemtype").doesNotExist())
+                .andRespond(json("[{\"7\":true,\"message\":\"\"}]"));
+
+        java.util.Map<String, Object> campos = new java.util.LinkedHashMap<>();
+        campos.put("value", new java.math.BigDecimal("5890.00"));
+        campos.put("warranty_date", null); // null explícito apaga
+        assertThat(glpi.gravarInfocom(1, 7, campos)).isEqualTo(7);
+        servidor.verify();
+    }
+
+    @Test
+    void fornecedorExistenteEAchadoSemDiferenciarMaiusculas() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(once(), requestTo(FORNECEDORES))
+                .andRespond(json("[{\"id\":3,\"name\":\"Dell Computadores\"},{\"id\":4,\"name\":\"Kabum\"}]"));
+        // um POST aqui faria o MockRestServiceServer falhar
+
+        assertThat(glpi.fornecedorPorNome("  dell COMPUTADORES ")).isEqualTo(3);
+        servidor.verify();
+    }
+
+    @Test
+    void criaOFornecedorQuandoNaoAcha() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(once(), requestTo(FORNECEDORES)).andRespond(json("[{\"id\":3,\"name\":\"Dell Computadores\"}]"));
+        servidor.expect(once(), requestTo(BASE + "/Supplier")).andExpect(method(POST))
+                .andExpect(jsonPath("$.input.name").value("Kabum"))
+                .andRespond(withStatus(HttpStatus.CREATED).contentType(MediaType.APPLICATION_JSON)
+                        .body("{\"id\":9,\"message\":\"\"}"));
+
+        assertThat(glpi.fornecedorPorNome("Kabum")).isEqualTo(9);
+        servidor.verify();
+    }
+
+    @Test
+    void semDireitoNoGlpiVira403ComMensagemClara() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        // update sem direito: o GLPI responde 400 ERROR_GLPI_UPDATE com a mensagem de permissão
+        servidor.expect(once(), requestTo(BASE + "/Computer/1")).andExpect(method(PUT))
+                .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON).body(SEM_DIREITO));
+        // create sem direito: 401 ERROR_RIGHT_MISSING, sem abrir outra sessão
+        servidor.expect(once(), requestTo(BASE + "/Infocom")).andExpect(method(POST))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON)
+                        .body("[\"ERROR_RIGHT_MISSING\",\"You don't have permission to perform this action.\"]"));
+
+        assertThatThrownBy(() -> glpi.atualizarComputador(1, Map.of("otherserial", "X")))
+                .isInstanceOf(GlpiSemPermissaoException.class)
+                .hasMessage("O usuário do portal no GLPI não tem permissão para atualizar o computador. "
+                        + "Confira os direitos do perfil Portal no GLPI.");
+        assertThatThrownBy(() -> glpi.gravarInfocom(1, null, Map.of("bill", "NF 1")))
+                .isInstanceOf(GlpiSemPermissaoException.class)
+                .hasMessageContaining("criar a infocom");
+        servidor.verify();
+    }
+
+    @Test
+    void falsoNaRespostaDoPutTambemERecusa() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(once(), requestTo(BASE + "/Infocom/7"))
+                .andRespond(json("[{\"7\":false,\"message\":\"Você não tem permissão para executar esta ação.\"}]"));
+        servidor.expect(once(), requestTo(BASE + "/Infocom/8"))
+                .andRespond(json("[{\"8\":false,\"message\":\"Data inválida\"}]"));
+
+        assertThatThrownBy(() -> glpi.gravarInfocom(1, 7, Map.of("bill", "NF 1"))).isInstanceOf(GlpiSemPermissaoException.class);
+        assertThatThrownBy(() -> glpi.gravarInfocom(1, 8, Map.of("bill", "NF 1")))
+                .isInstanceOf(GlpiRecusouException.class)
+                .hasMessage("O GLPI recusou atualizar a infocom: Data inválida");
+    }
+
+    @Test
+    void outraRecusaDoGlpiVira502ComAMensagemDele() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(once(), requestTo(BASE + "/Computer/1"))
+                .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON)
+                        .body("[\"ERROR_BAD_ARRAY\",\"input parameter must be an array of objects\"]"));
+
+        assertThatThrownBy(() -> glpi.atualizarComputador(1, Map.of("otherserial", "X")))
+                .isInstanceOf(GlpiRecusouException.class)
+                .hasMessage("O GLPI recusou atualizar o computador: input parameter must be an array of objects");
+    }
+
+    @Test
+    void glpiForaDoArNaEscritaVira503() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(once(), requestTo(BASE + "/Computer/1")).andRespond(withException(new SocketTimeoutException("timeout")));
+        servidor.expect(once(), requestTo(BASE + "/Computer/1")).andRespond(withServerError());
+
+        assertThatThrownBy(() -> glpi.atualizarComputador(1, Map.of("otherserial", "X")))
+                .isInstanceOf(ServicoIndisponivelException.class)
+                .hasMessage(GlpiClient.MENSAGEM_INDISPONIVEL);
+        assertThatThrownBy(() -> glpi.atualizarComputador(1, Map.of("otherserial", "X")))
+                .isInstanceOf(ServicoIndisponivelException.class);
+    }
+
+    @Test
+    void computadorAtualSemCacheE404() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(times(2), requestTo(ATUAL)).andRespond(json("{\"id\":1,\"otherserial\":\"A\",\"_infocoms\":[]}"));
+        servidor.expect(once(), requestTo(BASE + "/Computer/99?with_infocoms=true")).andRespond(withResourceNotFound());
+
+        glpi.computadorAtual(1);
+        assertThat(glpi.computadorAtual(1).path("otherserial").asString()).isEqualTo("A"); // sem cache: duas chamadas
+        assertThatThrownBy(() -> glpi.computadorAtual(99)).isInstanceOf(EntityNotFoundException.class);
+        servidor.verify();
+    }
+
+    @Test
+    void invalidarDescartaOCacheDaListaEDoComputador() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(times(2), requestTo(LISTA)).andRespond(json(Fixtures.texto("computadores.json")));
+        servidor.expect(times(2), requestTo(INVENTARIO)).andRespond(json(Fixtures.texto("ficha.json")));
+
+        glpi.computadores();
+        glpi.inventario(1);
+        glpi.invalidar(1);
+        glpi.computadores();
+        glpi.inventario(1);
+
         servidor.verify();
     }
 

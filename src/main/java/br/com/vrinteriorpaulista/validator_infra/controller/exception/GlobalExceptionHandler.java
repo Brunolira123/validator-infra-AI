@@ -4,6 +4,8 @@ import br.com.vrinteriorpaulista.validator_infra.dto.response.ErroResponse;
 import br.com.vrinteriorpaulista.validator_infra.exception.LimiteExcedidoException;
 import br.com.vrinteriorpaulista.validator_infra.exception.ServicoIndisponivelException;
 import br.com.vrinteriorpaulista.validator_infra.security.JsonSecurityErrorHandler;
+import br.com.vrinteriorpaulista.validator_infra.ti.glpi.GlpiRecusouException;
+import br.com.vrinteriorpaulista.validator_infra.ti.glpi.GlpiSemPermissaoException;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
@@ -49,6 +51,17 @@ public class GlobalExceptionHandler {
         log.warn("Serviço externo indisponível em {} {}: {}", req.getMethod(), req.getRequestURI(),
                 ex.getCause() != null ? ex.getCause().getMessage() : ex.getMessage());
         return erro(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage(), req, null);
+    }
+
+    /** O perfil do usuário do portal no GLPI não tem o direito: o próprio portal permitiria, quem nega é o GLPI. */
+    @ExceptionHandler(GlpiSemPermissaoException.class)
+    public ResponseEntity<ErroResponse> glpiSemPermissao(GlpiSemPermissaoException ex, HttpServletRequest req) {
+        return erro(HttpStatus.FORBIDDEN, ex.getMessage(), req, null);
+    }
+
+    @ExceptionHandler(GlpiRecusouException.class)
+    public ResponseEntity<ErroResponse> glpiRecusou(GlpiRecusouException ex, HttpServletRequest req) {
+        return erro(HttpStatus.BAD_GATEWAY, ex.getMessage(), req, null);
     }
 
     @ExceptionHandler(LimiteExcedidoException.class)

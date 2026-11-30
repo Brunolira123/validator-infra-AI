@@ -5,72 +5,119 @@ import br.com.vrinteriorpaulista.validator_infra.ti.dto.AlertaTi;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.AlertasResponse;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.BuscaSoftwaresResponse;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.EquipamentoResumoResponse;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.EventoHistorico;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.EventoHistorico.OrigemEvento;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.EventoHistorico.TipoEvento;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse.Aquisicao;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse.Software;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.ListaEquipamentosResponse;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.ResponsavelDto;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.ResumoTiResponse;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.SalaResumo;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.StatusEquipamento;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.TipoAlerta;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.VisaoGeralSoftwaresResponse;
+import br.com.vrinteriorpaulista.validator_infra.ti.entity.Alteracao;
+import br.com.vrinteriorpaulista.validator_infra.ti.entity.Mesa;
+import br.com.vrinteriorpaulista.validator_infra.ti.entity.Responsavel;
+import br.com.vrinteriorpaulista.validator_infra.ti.entity.Sala;
 import br.com.vrinteriorpaulista.validator_infra.ti.glpi.DadoGlpi;
 import br.com.vrinteriorpaulista.validator_infra.ti.glpi.FichaGlpi;
 import br.com.vrinteriorpaulista.validator_infra.ti.glpi.GlpiClient;
+import br.com.vrinteriorpaulista.validator_infra.ti.repository.AlteracaoRepository;
+import br.com.vrinteriorpaulista.validator_infra.ti.repository.MesaRepository;
+import br.com.vrinteriorpaulista.validator_infra.ti.repository.ResponsavelRepository;
+import br.com.vrinteriorpaulista.validator_infra.ti.repository.SalaRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 
+import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
- * Monta lista, ficha, alertas e busca de softwares a partir do GLPI.
+ * Monta lista, ficha, alertas, softwares e o resumo a partir do GLPI, mais o que só o portal guarda (responsável,
+ * mesa e sala).
  * <p>
- * Lista (sem cache): GET /Computer, GET /Item_OperatingSystem (SO de todos numa chamada) e GET /Computer/{id} de cada
- * computador, este ainda necessário porque disco, garantia e softwares, de que os alertas dependem, só vêm nele.
- * Antivírus só na ficha. Cada resposta tem cache de 5 min.
+ * Lista (sem cache): GET /Computer, GET /Item_OperatingSystem (SO de todos), GET /DeviceFirmware (BIOS de todos) e
+ * GET /Computer/{id} de cada computador, este necessário porque disco, garantia e softwares, de que os alertas
+ * dependem, só vêm nele. Antivírus, histórico e monitores só na ficha. Cada resposta tem cache de 5 min.
  */
 @Service
 public class TiService {
 
     static final int BUSCA_MINIMA = 2;
+    static final int EVENTOS_NA_FICHA = 20;
+    static final int ANOS_PARA_TROCA = 5;
+    /** Evento do GLPI tão perto de uma alteração do portal é a mesma gravação, vista do outro lado. */
+    private static final Duration MESMA_GRAVACAO = Duration.ofMinutes(5);
 
-    private static final Comparator<String> POR_NOME =
-            Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER);
+    private static final Comparator<String> POR_NOME = Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER);
 
     private final GlpiClient glpi;
     private final MapeadorGlpi mapeador;
     private final RegrasAlerta regras;
+    private final ResponsavelRepository responsaveis;
+    private final MesaRepository mesas;
+    private final SalaRepository salas;
+    private final AlteracaoRepository alteracoes;
+    private final int garantiaDias;
     private final Clock clock;
 
-    public TiService(GlpiClient glpi, MapeadorGlpi mapeador, RegrasAlerta regras,
+    public TiService(GlpiClient glpi, MapeadorGlpi mapeador, RegrasAlerta regras, ResponsavelRepository responsaveis,
+                     MesaRepository mesas, SalaRepository salas, AlteracaoRepository alteracoes,
+                     @Value("${app.ti.alertas.garantia-dias:60}") int garantiaDias,
                      @Value("${app.ti.fuso:America/Sao_Paulo}") String fuso) {
         this.glpi = glpi;
         this.mapeador = mapeador;
         this.regras = regras;
+        this.responsaveis = responsaveis;
+        this.mesas = mesas;
+        this.salas = salas;
+        this.alteracoes = alteracoes;
+        this.garantiaDias = garantiaDias;
         this.clock = Clock.system(ZoneId.of(fuso));
     }
 
     public ListaEquipamentosResponse listar() {
         Carga carga = carregar();
         return new ListaEquipamentosResponse(carga.fonteDisponivel(), carga.atualizadoEm(),
-                carga.itens().stream().map(Avaliado::resumo).toList());
+                carga.itens().stream().map(a -> a.resumo(hoje())).toList());
     }
 
     public FichaEquipamentoResponse ficha(int id, boolean incluirSistema) {
         glpi.exigirConfiguracao();
         DadoGlpi<FichaGlpi> dado = glpi.ficha(id);
-        EquipamentoGlpi e = mapeador.mapear(dado.dados().computador(), dado.dados());
-        Avaliado avaliado = avaliar(e, LocalDateTime.now(clock));
+        Firmwares firmwares = firmwares();
+        EquipamentoGlpi e = mapeador.mapear(dado.dados().computador(), dado.dados(), firmwares.porId());
+        Portal portal = portal();
+        Avaliado avaliado = avaliar(e, portal, LocalDateTime.now(clock));
+
         List<Software> todos = e.softwares();
         List<Software> visiveis = incluirSistema ? todos : todos.stream().filter(s -> !mapeador.oculto(s)).toList();
-        return new FichaEquipamentoResponse(dado.fonteDisponivel(), dado.atualizadoEm(), avaliado.resumo(),
-                e.hardware(), e.discos(), e.sistemaOperacional(), e.antivirus(), e.rede(), e.aquisicao(),
-                visiveis, todos.size() - visiveis.size());
+        return new FichaEquipamentoResponse(dado.fonteDisponivel() && firmwares.fonteDisponivel(), dado.atualizadoEm(),
+                avaliado.resumo(hoje()), estadoId(e.estado()), e.hardware(), e.discos(), e.sistemaOperacional(),
+                e.antivirus(), e.rede(), e.aquisicao(), visiveis, todos.size() - visiveis.size(),
+                contagemPorGrupo(visiveis), historico(e, avaliado.responsavel()));
     }
 
     public AlertasResponse alertas() {
@@ -100,19 +147,95 @@ public class TiService {
         }
         String termoMinusculo = termo.toLowerCase(Locale.ROOT);
         Carga carga = carregar();
-        List<BuscaSoftwaresResponse.Ocorrencia> itens = new ArrayList<>();
+        record Achado(Avaliado a, Software s, String chave) {}
+        List<Achado> achados = new ArrayList<>();
         for (Avaliado a : carga.itens()) {
-            EquipamentoGlpi e = a.equipamento();
-            if (e.softwares() == null) continue;
-            for (Software s : e.softwares()) {
+            if (a.equipamento().softwares() == null) continue;
+            for (Software s : a.equipamento().softwares()) {
                 if (!incluirSistema && mapeador.oculto(s)) continue;
                 if (s.nome().toLowerCase(Locale.ROOT).contains(termoMinusculo)) {
-                    itens.add(new BuscaSoftwaresResponse.Ocorrencia(e.id(), e.nome(), e.usuario(), s.nome(), s.versao(), s.categoria()));
+                    achados.add(new Achado(a, s, ClassificadorSoftware.chavePrograma(s.nome())));
                 }
             }
         }
+        Map<String, String> maisNova = new HashMap<>();
+        for (Achado x : achados) {
+            if (x.s().versao() == null) continue;
+            maisNova.merge(x.chave(), x.s().versao(),
+                    (atual, nova) -> ClassificadorSoftware.VERSOES.compare(nova, atual) > 0 ? nova : atual);
+        }
+        List<BuscaSoftwaresResponse.Ocorrencia> itens = achados.stream().map(x -> {
+            EquipamentoGlpi e = x.a().equipamento();
+            String topo = maisNova.get(x.chave());
+            boolean antiga = x.s().versao() != null && topo != null && ClassificadorSoftware.VERSOES.compare(x.s().versao(), topo) < 0;
+            return new BuscaSoftwaresResponse.Ocorrencia(e.id(), e.nome(), e.usuario(), nomeResponsavel(x.a()),
+                    x.s().nome(), ClassificadorSoftware.nomePrograma(x.s().nome()), x.s().versao(), x.s().categoria(),
+                    x.s().grupo(), antiga);
+        }).toList();
         return new BuscaSoftwaresResponse(carga.fonteDisponivel(), carga.atualizadoEm(), termo, itens);
     }
+
+    public VisaoGeralSoftwaresResponse visaoGeralSoftwares(boolean incluirSistema) {
+        Carga carga = carregar();
+        // chave do programa -> dados acumulados
+        Map<String, Acumulado> programas = new LinkedHashMap<>();
+        int computadores = 0;
+        for (Avaliado a : carga.itens()) {
+            List<Software> softwares = a.equipamento().softwares();
+            if (softwares == null) continue;
+            computadores++;
+            for (Software s : softwares) {
+                if (!incluirSistema && mapeador.oculto(s)) continue;
+                Acumulado acc = programas.computeIfAbsent(ClassificadorSoftware.chavePrograma(s.nome()), k -> new Acumulado());
+                acc.nomes.merge(ClassificadorSoftware.nomePrograma(s.nome()), 1, Integer::sum);
+                acc.grupos.merge(s.grupo(), 1, Integer::sum);
+                acc.pcs.add(a.equipamento().id());
+                if (s.versao() != null) acc.versoes.add(s.versao());
+            }
+        }
+        Map<String, List<VisaoGeralSoftwaresResponse.Programa>> porGrupo = new HashMap<>();
+        for (Acumulado acc : programas.values()) {
+            List<String> versoes = new ArrayList<>(acc.versoes);
+            versoes.sort(ClassificadorSoftware.VERSOES.reversed());
+            porGrupo.computeIfAbsent(maisComum(acc.grupos), g -> new ArrayList<>())
+                    .add(new VisaoGeralSoftwaresResponse.Programa(maisComum(acc.nomes), acc.pcs.size(), versoes));
+        }
+        List<VisaoGeralSoftwaresResponse.Grupo> grupos = mapeador.classificador().ordenar(porGrupo.keySet()).stream()
+                .map(g -> {
+                    List<VisaoGeralSoftwaresResponse.Programa> lista = porGrupo.get(g);
+                    lista.sort(Comparator.comparingInt(VisaoGeralSoftwaresResponse.Programa::computadores).reversed()
+                            .thenComparing(VisaoGeralSoftwaresResponse.Programa::nome, String.CASE_INSENSITIVE_ORDER));
+                    return new VisaoGeralSoftwaresResponse.Grupo(g, lista.size(), List.copyOf(lista));
+                })
+                .toList();
+        return new VisaoGeralSoftwaresResponse(carga.fonteDisponivel(), carga.atualizadoEm(), programas.size(),
+                computadores, grupos);
+    }
+
+    public ResumoTiResponse resumo() {
+        Carga carga = carregar();
+        LocalDate hoje = hoje();
+        Map<StatusEquipamento, Integer> porStatus = new EnumMap<>(StatusEquipamento.class);
+        for (StatusEquipamento s : StatusEquipamento.values()) porStatus.put(s, 0);
+        BigDecimal valor = BigDecimal.ZERO;
+        int velhos = 0, vencendo = 0, vencida = 0, semPatrimonio = 0, discoCheio = 0, semColeta = 0;
+        for (Avaliado a : carga.itens()) {
+            EquipamentoGlpi e = a.equipamento();
+            porStatus.merge(RegrasAlerta.status(a.alertas()), 1, Integer::sum);
+            if (e.aquisicao() != null && e.aquisicao().valor() != null) valor = valor.add(e.aquisicao().valor());
+            if (e.maisDe(ANOS_PARA_TROCA, hoje)) velhos++;
+            LocalDate garantia = e.garantiaAte();
+            if (garantia != null && garantia.isBefore(hoje)) vencida++;
+            if (garantia != null && !garantia.isBefore(hoje) && !garantia.isAfter(hoje.plusDays(garantiaDias))) vencendo++;
+            if (e.patrimonio() == null || e.patrimonio().isBlank()) semPatrimonio++;
+            if (a.alertas().stream().anyMatch(x -> x.tipo() == TipoAlerta.DISCO_CHEIO)) discoCheio++;
+            if (a.alertas().stream().anyMatch(x -> x.tipo() == TipoAlerta.SEM_COLETA)) semColeta++;
+        }
+        return new ResumoTiResponse(carga.fonteDisponivel(), carga.atualizadoEm(), carga.itens().size(), porStatus,
+                valor, velhos, vencendo, vencida, semPatrimonio, discoCheio, semColeta);
+    }
+
+    // ---- Carga ----
 
     private Carga carregar() {
         glpi.exigirConfiguracao();
@@ -135,7 +258,10 @@ public class TiService {
             sistemas = Map.of(); // a lista sai sem o SO, marcada como fonte indisponível
             fonteDisponivel = false;
         }
+        Firmwares firmwares = firmwares();
+        fonteDisponivel &= firmwares.fonteDisponivel();
 
+        Portal portal = portal();
         LocalDateTime agora = LocalDateTime.now(clock);
         List<Avaliado> itens = new ArrayList<>();
         for (JsonNode c : computadores) {
@@ -151,29 +277,145 @@ public class TiService {
                 fonteDisponivel &= inv.fonteDisponivel();
                 atualizadoEm = maisAntigo(atualizadoEm, inv.atualizadoEm());
             }
-            itens.add(avaliar(mapeador.mapearNaLista(c, inventario, sistemas.getOrDefault(id, List.of())), agora));
+            EquipamentoGlpi e = mapeador.mapearNaLista(c, inventario, sistemas.getOrDefault(id, List.of()), firmwares.porId());
+            itens.add(avaliar(e, portal, agora));
         }
         itens.sort(Comparator.comparing((Avaliado a) -> a.equipamento().nome(), POR_NOME));
         return new Carga(fonteDisponivel, atualizadoEm, itens);
+    }
+
+    /** Sem os firmwares a ficha só perde versão e data da BIOS (e a idade por ela). */
+    private Firmwares firmwares() {
+        try {
+            DadoGlpi<JsonNode> lote = glpi.firmwares();
+            return new Firmwares(MapeadorGlpi.firmwaresPorId(lote.dados()), lote.fonteDisponivel());
+        } catch (ServicoIndisponivelException e) {
+            return new Firmwares(Map.of(), false);
+        }
+    }
+
+    private Portal portal() {
+        return new Portal(
+                responsaveis.findAll().stream().collect(Collectors.toMap(Responsavel::getGlpiId, Function.identity())),
+                mesas.findAll().stream().collect(Collectors.toMap(Mesa::getGlpiId, Function.identity())),
+                salas.findAll());
+    }
+
+    private Avaliado avaliar(EquipamentoGlpi e, Portal portal, LocalDateTime agora) {
+        return new Avaliado(e, regras.avaliar(RegrasAlerta.Dados.de(e), agora), portal.responsaveis().get(e.id()),
+                SalaService.localizar(portal.salas(), portal.mesas().get(e.id())));
+    }
+
+    /** O GLPI expande states_id para o nome; o id para o formulário sai da lista de estados. */
+    private Integer estadoId(String estado) {
+        if (estado == null) {
+            return null;
+        }
+        try {
+            for (JsonNode s : MapeadorGlpi.itens(glpi.estados().dados())) {
+                if (estado.equals(MapeadorGlpi.texto(s, "completename")) || estado.equals(MapeadorGlpi.texto(s, "name"))) {
+                    return s.path("id").asInt();
+                }
+            }
+        } catch (RuntimeException e) {
+            // sem a lista de estados, a ficha sai sem o id
+        }
+        return null;
+    }
+
+    // ---- Ficha: grupos e histórico ----
+
+    private Map<String, Integer> contagemPorGrupo(List<Software> softwares) {
+        Map<String, Integer> contagem = new LinkedHashMap<>();
+        for (String grupo : mapeador.classificador().nomesDosGrupos()) {
+            long n = softwares.stream().filter(s -> grupo.equals(s.grupo())).count();
+            if (n > 0) contagem.put(grupo, (int) n);
+        }
+        return contagem;
+    }
+
+    private List<EventoHistorico> historico(EquipamentoGlpi e, Responsavel responsavel) {
+        List<EventoHistorico> doPortal = alteracoes.findByGlpiIdOrderByEmDescIdDesc(e.id()).stream()
+                .map(this::evento)
+                .toList();
+        List<EventoHistorico> eventos = new ArrayList<>(doPortal);
+        for (EventoHistorico g : e.eventos()) {
+            boolean repetido = g.tipo() == TipoEvento.PATRIMONIO && doPortal.stream().anyMatch(p ->
+                    Duration.between(p.em(), g.em()).abs().compareTo(MESMA_GRAVACAO) <= 0);
+            if (!repetido) eventos.add(g);
+        }
+        Aquisicao aq = e.aquisicao();
+        if (aq != null && aq.dataCompra() != null) {
+            StringBuilder d = new StringBuilder("Comprado");
+            if (aq.fornecedor() != null) d.append(" · ").append(aq.fornecedor());
+            if (aq.garantiaVitalicia()) d.append(" · garantia vitalícia");
+            else if (aq.garantiaMeses() != null) d.append(" · garantia de ").append(aq.garantiaMeses()).append(" meses");
+            eventos.add(new EventoHistorico(aq.dataCompra().atStartOfDay(), TipoEvento.PATRIMONIO, d.toString(),
+                    OrigemEvento.GLPI, null));
+        }
+        if (responsavel != null && responsavel.getDesde() != null) {
+            eventos.add(new EventoHistorico(responsavel.getDesde().atStartOfDay(), TipoEvento.USUARIO,
+                    "Entregue a " + responsavel.getNome(), OrigemEvento.PORTAL, responsavel.getAlteradoPor()));
+        }
+        return eventos.stream()
+                .sorted(Comparator.comparing(EventoHistorico::em).reversed())
+                .limit(EVENTOS_NA_FICHA)
+                .toList();
+    }
+
+    private EventoHistorico evento(Alteracao a) {
+        String rotulo = PatrimonioService.rotulo(a.getCampo());
+        String descricao = rotulo + ": " + (a.getDe() == null ? "—" : a.getDe()) + " → " + (a.getPara() == null ? "—" : a.getPara());
+        return new EventoHistorico(LocalDateTime.ofInstant(a.getEm(), clock.getZone()), PatrimonioService.tipoEvento(a.getCampo()),
+                descricao, OrigemEvento.PORTAL, a.getUsuario());
+    }
+
+    // ---- Apoio ----
+
+    private LocalDate hoje() {
+        return LocalDate.now(clock);
+    }
+
+    private static String nomeResponsavel(Avaliado a) {
+        return a.responsavel() != null ? a.responsavel().getNome() : null;
     }
 
     private static Instant maisAntigo(Instant a, Instant b) {
         return b != null && b.isBefore(a) ? b : a;
     }
 
-    private Avaliado avaliar(EquipamentoGlpi e, LocalDateTime agora) {
-        return new Avaliado(e, regras.avaliar(RegrasAlerta.Dados.de(e), agora));
+    /** O valor mais frequente; empate, o primeiro em ordem alfabética. */
+    private static String maisComum(Map<String, Integer> contagem) {
+        return contagem.entrySet().stream()
+                .max(Comparator.comparingInt((Map.Entry<String, Integer> x) -> x.getValue())
+                        .thenComparing(Map.Entry::getKey, Comparator.reverseOrder()))
+                .map(Map.Entry::getKey)
+                .orElse(null);
     }
+
+    private static final class Acumulado {
+        final Map<String, Integer> nomes = new HashMap<>();
+        final Map<String, Integer> grupos = new HashMap<>();
+        final Set<Integer> pcs = new LinkedHashSet<>();
+        final Set<String> versoes = new TreeSet<>(ClassificadorSoftware.VERSOES.thenComparing(Comparator.naturalOrder()));
+    }
+
+    private record Firmwares(Map<Integer, JsonNode> porId, boolean fonteDisponivel) {}
+
+    private record Portal(Map<Integer, Responsavel> responsaveis, Map<Integer, Mesa> mesas, List<Sala> salas) {}
 
     private record Carga(boolean fonteDisponivel, Instant atualizadoEm, List<Avaliado> itens) {}
 
-    private record Avaliado(EquipamentoGlpi equipamento, List<AlertaTi> alertas) {
+    private record Avaliado(EquipamentoGlpi equipamento, List<AlertaTi> alertas, Responsavel responsavel, SalaResumo sala) {
 
-        EquipamentoResumoResponse resumo() {
+        EquipamentoResumoResponse resumo(LocalDate hoje) {
             EquipamentoGlpi e = equipamento;
+            ResponsavelDto r = responsavel == null ? null
+                    : new ResponsavelDto(responsavel.getNome(), responsavel.getDesde(), responsavel.getObservacao());
             return new EquipamentoResumoResponse(e.id(), e.nome(), e.tipo(), e.fabricante(), e.modelo(), e.serie(),
-                    e.patrimonio(), e.usuario(), e.usuarioOrigem(), e.local(), e.ultimaColeta(), e.ultimoBoot(),
-                    e.sistema(), e.discoUsoPct(), e.garantiaAte(), RegrasAlerta.status(alertas), alertas);
+                    e.patrimonio(), e.estado(), r, e.usuarioLogado(), e.usuario(), e.usuarioOrigem(), e.local(), sala,
+                    e.ultimaColeta(), e.ultimoBoot(), e.sistema(), e.discoUsoPct(), e.garantiaAte(), e.idadeAnos(hoje),
+                    e.idadeOrigem(), RegrasAlerta.status(alertas), alertas);
         }
     }
 }

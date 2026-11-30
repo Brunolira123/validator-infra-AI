@@ -27,7 +27,7 @@ class RegrasAlertaTest {
     /** Equipamento sem nenhum alerta; cada teste muda só o que interessa. */
     private static RegrasAlerta.Dados ok() {
         return new RegrasAlerta.Dados(AGORA.minusHours(2), List.of(volume("C:", 50, true)), HOJE.plusYears(1),
-                "PAT-001", List.of(new Software("Google Chrome", "158.0", "application")));
+                "PAT-001", List.of(new Software("Google Chrome", "158.0", "application", "Outros")));
     }
 
     private List<AlertaTi> avaliar(RegrasAlerta.Dados d) {
@@ -164,15 +164,15 @@ class RegrasAlertaTest {
 
         @Test
         void listaVaziaPorPadraoNaoAlerta() {
-            assertThat(avaliar(comSoftwares(new Software("AnyDesk", "8.0.6", "application")))).isEmpty();
+            assertThat(avaliar(comSoftwares(new Software("AnyDesk", "8.0.6", "application", "Outros")))).isEmpty();
         }
 
         @Test
         void instaladoViraAtencaoSemDiferenciarMaiusculas() {
             List<AlertaTi> alertas = comLista.avaliar(comSoftwares(
-                    new Software("AnyDesk", "8.0.6", "application"),
-                    new Software("uTorrent", null, "application"),
-                    new Software("Google Chrome", "158.0", "application")), AGORA);
+                    new Software("AnyDesk", "8.0.6", "application", "Outros"),
+                    new Software("uTorrent", null, "application", "Outros"),
+                    new Software("Google Chrome", "158.0", "application", "Outros")), AGORA);
 
             assertThat(alertas).singleElement().isEqualTo(new AlertaTi(TipoAlerta.SOFTWARE_PROIBIDO, StatusEquipamento.ATENCAO,
                     "Software proibido instalado: AnyDesk 8.0.6, uTorrent"));
@@ -203,7 +203,7 @@ class RegrasAlertaTest {
     // ---- Apoio ----
 
     private static Volume volume(String ponto, int uso, boolean monitorado) {
-        return new Volume(ponto, ponto, "NTFS", 1000L, 1000L - uso * 10L, uso, monitorado,
+        return new Volume(ponto, ponto, "NTFS", 1000L, 1000L - uso * 10L, uso, monitorado, false,
                 new Criptografia(StatusCriptografia.NAO_CRIPTOGRAFADO, null, null));
     }
 

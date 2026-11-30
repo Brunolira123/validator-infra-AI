@@ -1,6 +1,8 @@
 package br.com.vrinteriorpaulista.validator_infra.ti;
 
 import br.com.vrinteriorpaulista.validator_infra.ti.glpi.FichaGlpi;
+import br.com.vrinteriorpaulista.validator_infra.ti.service.ClassificadorSoftware;
+import br.com.vrinteriorpaulista.validator_infra.ti.service.MapeadorGlpi;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -8,13 +10,18 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Properties;
 
 /**
  * Amostras do GLPI 11 em src/test/resources/glpi. computadores.json e ficha.json são respostas reais com série,
  * MAC, nome, contato, UUID, seriais e IPs trocados por valores fictícios. sistema-operacional.json
  * (Computer/1/Item_OperatingSystem) e antivirus.json (Computer/1/ItemAntivirus) também são reais, com nome, dono e
  * chave do Windows trocados. sistemas-lote.json é a chamada global Item_OperatingSystem real (1 linha), mais um
- * computador 2 e uma linha excluída sintéticos para testar a junção por id.
+ * computador 2 e uma linha excluída sintéticos para testar a junção por id. logs.json (histórico do GLPI, no
+ * formato bruto de glpi_logs) e firmwares.json (DeviceFirmware) são sintéticos: a amostra real veio sem direito
+ * de ler o histórico e sem a chamada de firmwares.
  */
 public final class Fixtures {
 
@@ -42,6 +49,37 @@ public final class Fixtures {
 
     public static JsonNode sistemasLote() {
         return json("sistemas-lote.json");
+    }
+
+    public static JsonNode firmwares() {
+        return json("firmwares.json");
+    }
+
+    /** Ficha real com o histórico sintético e um monitor conectado (with_logs e with_connections). */
+    public static FichaGlpi fichaComHistorico() {
+        FichaGlpi ficha = ficha();
+        tools.jackson.databind.node.ObjectNode c = (tools.jackson.databind.node.ObjectNode) ficha.computador();
+        c.set("_logs", json("logs.json"));
+        c.set("_connections", JSON.readTree(
+                "{\"Monitor\":[{\"id\":3,\"name\":\"DELL P2419H\",\"serial\":\"MON-TESTE-001\",\"size\":\"23.80\","
+                        + "\"manufacturers_id\":2,\"is_deleted\":0}]}"));
+        return ficha;
+    }
+
+    /** app.ti.softwares-grupos como vai para produção (lido do application.properties). */
+    public static String gruposPadrao() {
+        try (InputStream in = Fixtures.class.getResourceAsStream("/application.properties")) {
+            Properties p = new Properties();
+            p.load(in);
+            return p.getProperty("app.ti.softwares-grupos");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    public static MapeadorGlpi mapeador() {
+        return new MapeadorGlpi(ZoneId.of("UTC"), ZoneId.of("America/Sao_Paulo"), List.of("system"),
+                new ClassificadorSoftware(gruposPadrao()));
     }
 
     public static FichaGlpi ficha() {

@@ -31,13 +31,24 @@ class TiSemConfiguracaoIntegrationTest {
         String admin = token();
 
         for (String caminho : new String[]{"/api/ti/equipamentos", "/api/ti/equipamentos/1", "/api/ti/alertas",
-                "/api/ti/softwares?busca=anydesk", "/api/ti/mapa"}) {
+                "/api/ti/softwares?busca=anydesk", "/api/ti/softwares/visao-geral", "/api/ti/resumo", "/api/ti/estados",
+                "/api/ti/fornecedores", "/api/ti/equipamentos/1/alteracoes", "/api/ti/salas", "/api/ti/salas/1",
+                "/api/ti/mapa"}) {
             mockMvc.perform(get(caminho).header(HttpHeaders.AUTHORIZATION, admin))
                     .andExpect(status().isServiceUnavailable())
                     .andExpect(jsonPath("$.mensagem").value(MENSAGEM));
         }
         mockMvc.perform(put("/api/ti/mapa").header(HttpHeaders.AUTHORIZATION, admin)
                         .contentType(MediaType.APPLICATION_JSON).content("[{\"glpiId\":1,\"x\":1,\"y\":2}]"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.mensagem").value(MENSAGEM));
+        mockMvc.perform(put("/api/ti/equipamentos/1/patrimonio").header(HttpHeaders.AUTHORIZATION, admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"patrimonio\":\"1\"}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.mensagem").value(MENSAGEM));
+        mockMvc.perform(post("/api/ti/salas").header(HttpHeaders.AUTHORIZATION, admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nome\":\"A\",\"x\":0,\"y\":0,\"largura\":10,\"altura\":10}"))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.mensagem").value(MENSAGEM));
     }

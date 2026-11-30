@@ -2,7 +2,14 @@ package br.com.vrinteriorpaulista.validator_infra.ti.service;
 
 import br.com.vrinteriorpaulista.validator_infra.ti.Fixtures;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.AlertaTi;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.EventoHistorico;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.EventoHistorico.TipoEvento;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse.Antivirus;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse.Firmware;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse.Monitor;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse.PlacaVideo;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse.TipoDisco;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.OrigemIdade;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse.InterfaceRede;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse.PenteMemoria;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse.SistemaOperacional;
@@ -20,7 +27,6 @@ import tools.jackson.databind.node.ObjectNode;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 
@@ -32,8 +38,7 @@ import static org.assertj.core.api.Assertions.tuple;
  */
 class MapeadorGlpiTest {
 
-    private final MapeadorGlpi mapeador =
-            new MapeadorGlpi(ZoneId.of("UTC"), ZoneId.of("America/Sao_Paulo"), List.of("system"));
+    private final MapeadorGlpi mapeador = Fixtures.mapeador();
     private final RegrasAlerta regras = new RegrasAlerta(new RegrasAlerta.Limites(90, 3, 60, true, List.of()));
 
     private EquipamentoGlpi amostra() {
@@ -56,7 +61,8 @@ class MapeadorGlpiTest {
         assertThat(RegrasAlerta.status(alertas)).isEqualTo(StatusEquipamento.PROBLEMA);
         assertThat(alertas).extracting(AlertaTi::tipo).containsExactly(TipoAlerta.DISCO_CHEIO, TipoAlerta.SEM_PATRIMONIO);
         assertThat(alertas.get(0).nivel()).isEqualTo(StatusEquipamento.PROBLEMA);
-        assertThat(alertas.get(0).mensagem()).contains("C: 92%");
+        // G: (Google Drive) também mostra 92%, mas é o cache do C: (nuvem), fora do alerta
+        assertThat(alertas.get(0).mensagem()).isEqualTo("Disco cheio: C: 92%");
     }
 
     @Test
@@ -83,6 +89,7 @@ class MapeadorGlpiTest {
     void usuarioSemUsersIdVemDoContactSemOHost() {
         EquipamentoGlpi e = amostra();
 
+        assertThat(e.usuarioLogado()).isEqualTo("joao.silva");
         assertThat(e.usuario()).isEqualTo("joao.silva");
         assertThat(e.usuarioOrigem()).isEqualTo(OrigemUsuario.LOGADO);
     }
@@ -110,17 +117,30 @@ class MapeadorGlpiTest {
     }
 
     @Test
-    void volumesSemLetraNaoEntramNoUsoNemNoAlerta() {
+    void volumesSemLetraENuvemNaoEntramNoUsoNemNoAlerta() {
         EquipamentoGlpi e = amostra();
 
-        assertThat(e.discos()).extracting(Volume::nome, Volume::pontoMontagem, Volume::usoPct, Volume::monitorado)
+        assertThat(e.discos()).extracting(Volume::nome, Volume::pontoMontagem, Volume::usoPct, Volume::monitorado, Volume::nuvem)
                 .containsExactly(
-                        tuple("C:", "C:", 92, true),
-                        tuple("D:", "D:", 52, true),
-                        tuple("Google Drive", "G:", 92, true),
-                        tuple("Local Disk", "Local Disk", 92, false),
-                        tuple("DELLSUPPORT", "DELLSUPPORT", 2, false),
-                        tuple("Local Disk", "Local Disk", 36, false));
+                        tuple("C:", "C:", 92, true, false),
+                        tuple("D:", "D:", 52, true, false),
+                        tuple("Google Drive", "G:", 92, false, true),
+                        tuple("Local Disk", "Local Disk", 92, false, false),
+                        tuple("DELLSUPPORT", "DELLSUPPORT", 2, false, false),
+                        tuple("Local Disk", "Local Disk", 36, false, false));
+    }
+
+    @Test
+    void volumeCom0MbNaoVem() {
+        FichaGlpi ficha = Fixtures.ficha();
+        // como no GLPI de produção: o G: repetido com 0 MB
+        ((tools.jackson.databind.node.ArrayNode) ficha.computador().path("_disks")).addObject().putObject("name")
+                .put("name", "G:").put("mountpoint", "G:").put("fsname", "FAT32").put("totalsize", 0).put("freesize", 0);
+
+        EquipamentoGlpi e = mapeador.mapear(Fixtures.computadores().get(0), ficha);
+
+        assertThat(e.discos()).filteredOn(v -> "G:".equals(v.pontoMontagem())).singleElement()
+                .satisfies(g -> assertThat(g.totalMb()).isEqualTo(474482L));
     }
 
     @Test
@@ -147,8 +167,14 @@ class MapeadorGlpiTest {
         assertThat(e.hardware().memoria().totalMb()).isEqualTo(16384);
         assertThat(e.hardware().memoria().pentes()).extracting(PenteMemoria::tipo, PenteMemoria::tamanhoMb)
                 .containsExactly(tuple("DDR4 - 2667 - SODIMM", 8192), tuple("DDR4 - 2667 - SODIMM", 8192));
-        assertThat(e.hardware().discosFisicos()).extracting("modelo", "capacidadeMb")
-                .containsExactly(tuple("KINGSTON SA400S37240G", 240057), tuple("KINGSTON SNV2S50", 500107));
+        assertThat(e.hardware().discosFisicos()).extracting("modelo", "capacidadeMb", "tipo")
+                .containsExactly(tuple("KINGSTON SA400S37240G", 240057, TipoDisco.SSD),
+                        tuple("KINGSTON SNV2S50", 500107, TipoDisco.SSD));
+        // Parsec Virtual Display Adapter fica de fora
+        assertThat(e.hardware().placasVideo()).containsExactly(new PlacaVideo("Intel(R) UHD Graphics 620", 1024));
+        // Sem a lista de firmwares, só o nome que vem no computador
+        assertThat(e.hardware().firmware()).isEqualTo(new Firmware("Dell Inc. BIOS", null, null, null));
+        assertThat(e.hardware().monitores()).isEmpty();
         assertThat(e.hardware().bateria().modelo()).isEqualTo("DELL Y3F7Y6B");
         assertThat(e.hardware().bateria().fabricadaEm()).isEqualTo(LocalDate.of(2019, 5, 16));
         assertThat(e.hardware().bateria().capacidadeRealMwh()).isEqualTo(4172);
@@ -163,17 +189,12 @@ class MapeadorGlpiTest {
     }
 
     @Test
-    void redeIgnoraInterfacesVirtuais() {
+    void redeSoComIpESemInterfacesVirtuais() {
         EquipamentoGlpi e = amostra();
 
-        assertThat(e.rede()).extracting(InterfaceRede::nome, InterfaceRede::tipo, InterfaceRede::mac)
-                .containsExactly(
-                        tuple("Conexão de Rede Bluetooth", "Ethernet", "02:00:00:00:00:02"),
-                        tuple("Ethernet", "Ethernet", "02:00:00:00:00:03"),
-                        tuple("Wi-Fi", "Wifi", "02:00:00:00:00:04"));
-        // IPv4 primeiro, link-local fora
-        assertThat(e.rede().get(2).ips()).containsExactly("10.20.30.45", "2001:db8::5", "2001:db8::6");
-        assertThat(e.rede().get(1).ips()).isEmpty();
+        // Bluetooth e Ethernet sem IP ficam de fora; OpenVPN/TAP são virtuais; link-local (fe80) fora
+        assertThat(e.rede()).containsExactly(new InterfaceRede("Wi-Fi", "Wifi", "02:00:00:00:00:04",
+                List.of("10.20.30.45"), List.of("2001:db8::5", "2001:db8::6")));
     }
 
     @Test
@@ -233,11 +254,11 @@ class MapeadorGlpiTest {
     void softwares() {
         EquipamentoGlpi e = amostra();
 
-        assertThat(e.softwares()).contains(new Software("Google Chrome", "158.0.8127.37", "application"));
+        assertThat(e.softwares()).contains(new Software("Google Chrome", "158.0.8127.37", "application", "Navegadores"));
         // softwarecategories_id 0 = sem categoria
-        assertThat(e.softwares()).contains(new Software("Internet Explorer", "11.1882.26100.0", null));
+        assertThat(e.softwares()).contains(new Software("Internet Explorer", "11.1882.26100.0", null, "Outros"));
         // KB sem versão
-        assertThat(e.softwares()).contains(new Software("KB5054156", null, "update"));
+        assertThat(e.softwares()).contains(new Software("KB5054156", null, "update", "Drivers e componentes"));
         // Duplicatas exatas (pacotes x86/x64 da Store) aparecem uma vez
         assertThat(e.softwares()).filteredOn(s -> s.nome().equals("Microsoft .Net Native Framework Package 1.7")).hasSize(1);
         assertThat(e.softwares()).filteredOn(mapeador::oculto).hasSize(61)
@@ -307,6 +328,98 @@ class MapeadorGlpiTest {
         // Sem ficha, disco e software não são avaliados: só o que vem da lista
         List<AlertaTi> alertas = regras.avaliar(RegrasAlerta.Dados.de(e), LocalDateTime.of(2026, 11, 27, 12, 0));
         assertThat(alertas).extracting(AlertaTi::tipo).containsExactly(TipoAlerta.SEM_PATRIMONIO);
+    }
+
+    @Test
+    void gruposDeSoftwareComOsPadroesDeProducao() {
+        EquipamentoGlpi e = amostra();
+        Map<String, String> grupoPorNome = new java.util.HashMap<>();
+        e.softwares().forEach(s -> grupoPorNome.putIfAbsent(s.nome(), s.grupo()));
+
+        assertThat(grupoPorNome).containsEntry("LibreOffice 25.2.3.2", "Office")
+                .containsEntry("Microsoft Edge", "Navegadores")
+                .containsEntry("OpenVPN 2.5.7-I602 amd64", "Segurança")
+                .containsEntry("IntelliJ IDEA Community Edition 2025.1.1.1", "Desenvolvimento")
+                .containsEntry("Java SE Development Kit 8 Update 111 (64-bit)", "Desenvolvimento")
+                .containsEntry("MySQL Server 8.0", "Banco de dados")
+                .containsEntry("Microsoft Visual C++ 2013 Redistributable (x64) - 12.0.40664", "Drivers e componentes")
+                .containsEntry("Microsoft Teams", "Outros");
+    }
+
+    @Test
+    void firmwareIdadeEMonitorNaFichaCompleta() {
+        Map<Integer, JsonNode> firmwares = MapeadorGlpi.firmwaresPorId(Fixtures.firmwares());
+
+        EquipamentoGlpi e = mapeador.mapear(Fixtures.computadores().get(0), Fixtures.fichaComHistorico(), firmwares);
+
+        assertThat(e.hardware().firmware()).isEqualTo(new Firmware("Dell Inc. BIOS", "Dell Inc.", "1.10.0", LocalDate.of(2019, 4, 10)));
+        // sem data de compra, a idade sai da BIOS
+        assertThat(e.idadeOrigem()).isEqualTo(OrigemIdade.BIOS);
+        assertThat(e.idadeAnos(LocalDate.of(2026, 11, 30))).isEqualTo(7);
+        assertThat(e.maisDe(5, LocalDate.of(2026, 11, 30))).isTrue();
+        // fabricante do monitor vem como id (sem expand_dropdowns em _connections): fica null
+        assertThat(e.hardware().monitores()).containsExactly(new Monitor("DELL P2419H", null, new BigDecimal("23.8")));
+    }
+
+    @Test
+    void idadePelaCompraTemPrioridade() {
+        FichaGlpi ficha = Fixtures.ficha();
+        ((ObjectNode) ficha.computador()).putObject("_infocoms").put("buy_date", "2023-03-15");
+
+        EquipamentoGlpi e = mapeador.mapear(Fixtures.computadores().get(0), ficha, MapeadorGlpi.firmwaresPorId(Fixtures.firmwares()));
+
+        assertThat(e.idadeOrigem()).isEqualTo(OrigemIdade.COMPRA);
+        assertThat(e.idadeAnos(LocalDate.of(2026, 3, 14))).isEqualTo(2);
+        assertThat(e.idadeAnos(LocalDate.of(2026, 3, 15))).isEqualTo(3);
+        assertThat(e.maisDe(5, LocalDate.of(2026, 11, 30))).isFalse();
+    }
+
+    @Test
+    void semCompraNemBiosSemIdade() {
+        EquipamentoGlpi e = amostra();
+
+        assertThat(e.idadeOrigem()).isNull();
+        assertThat(e.idadeAnos(LocalDate.of(2026, 11, 30))).isNull();
+    }
+
+    @Test
+    void historicoDoGlpiEmPortugues() {
+        EquipamentoGlpi e = mapeador.mapear(Fixtures.computadores().get(0), Fixtures.fichaComHistorico());
+
+        assertThat(e.eventos()).extracting(EventoHistorico::em, EventoHistorico::tipo, EventoHistorico::descricao)
+                .containsExactlyInAnyOrder(
+                        tuple(LocalDateTime.of(2026, 1, 10, 10, 0), TipoEvento.OUTRO, "Cadastrado no GLPI"),
+                        // removido e adicionado no mesmo minuto: troca
+                        tuple(LocalDateTime.of(2026, 6, 1, 15, 0, 40), TipoEvento.COMPONENTE,
+                                "Disco trocado: TOSHIBA MQ01ABF050 → KINGSTON SNV2S50"),
+                        // tamanho achado no pente que está hoje no computador
+                        tuple(LocalDateTime.of(2026, 8, 12, 12, 5), TipoEvento.COMPONENTE,
+                                "Memória 8 GB adicionada (DDR4 - 2667 - SODIMM)"),
+                        tuple(LocalDateTime.of(2026, 9, 1, 12, 0), TipoEvento.USUARIO,
+                                "Usuário logado: maria.souza → joao.silva"),
+                        tuple(LocalDateTime.of(2026, 9, 2, 9, 30), TipoEvento.COMPONENTE, "Monitor conectado: DELL P2419H"),
+                        tuple(LocalDateTime.of(2026, 11, 27, 15, 0, 30), TipoEvento.PATRIMONIO, "Patrimônio: — → 000143"));
+        // instalação de software e porta de rede ficam de fora
+        assertThat(e.eventos()).extracting(EventoHistorico::descricao).noneMatch(d -> d.contains("Chrome") || d.contains("Wi-Fi"));
+        assertThat(e.eventos()).filteredOn(x -> x.descricao().startsWith("Patrimônio")).singleElement()
+                .extracting(EventoHistorico::usuario).isEqualTo("portal");
+    }
+
+    @Test
+    void semDireitoDeLerOHistoricoNaoHaEventos() {
+        // a amostra real: _logs = {"error": 401, "message": "..."}
+        assertThat(amostra().eventos()).isEmpty();
+    }
+
+    @Test
+    void tipoDeDiscoPeloModelo() {
+        assertThat(MapeadorGlpi.tipoDisco("Samsung SSD 870 EVO 500GB")).isEqualTo(TipoDisco.SSD);
+        assertThat(MapeadorGlpi.tipoDisco("WDC WDS480G2G0A-00JH30")).isEqualTo(TipoDisco.SSD);
+        assertThat(MapeadorGlpi.tipoDisco("ST1000DM010-2EP102")).isEqualTo(TipoDisco.HDD);
+        assertThat(MapeadorGlpi.tipoDisco("WDC WD10EZEX-08WN4A0")).isEqualTo(TipoDisco.HDD);
+        assertThat(MapeadorGlpi.tipoDisco("TOSHIBA MQ01ABF050")).isEqualTo(TipoDisco.HDD);
+        assertThat(MapeadorGlpi.tipoDisco("Disco genérico")).isNull();
+        assertThat(MapeadorGlpi.tipoDisco(null)).isNull();
     }
 
     @Test

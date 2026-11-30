@@ -1,5 +1,6 @@
 package br.com.vrinteriorpaulista.validator_infra.ti.config;
 
+import br.com.vrinteriorpaulista.validator_infra.ti.service.ClassificadorSoftware;
 import br.com.vrinteriorpaulista.validator_infra.ti.service.MapeadorGlpi;
 import br.com.vrinteriorpaulista.validator_infra.ti.service.RegrasAlerta;
 import org.springframework.beans.factory.annotation.Value;
@@ -10,8 +11,9 @@ import java.time.ZoneId;
 import java.util.List;
 
 /**
- * Módulo TI Interna: inventário e patrimônio dos PCs da empresa, lidos do GLPI (fonte oficial). O portal só guarda
- * a posição das mesas no mapa (schema "ti"). Sem GLPI_URL, GLPI_APP_TOKEN e GLPI_USER_TOKEN o módulo fica desligado
+ * Módulo TI Interna: inventário e patrimônio dos PCs da empresa no GLPI (fonte oficial; o portal grava lá o
+ * patrimônio, o estado e a aquisição). O portal guarda no schema "ti" só o que o GLPI não tem: mesas, salas,
+ * responsável e a auditoria das alterações. Sem GLPI_URL, GLPI_APP_TOKEN e GLPI_USER_TOKEN o módulo fica desligado
  * e os endpoints respondem 503.
  */
 @Configuration
@@ -20,8 +22,9 @@ public class TiConfig {
     @Bean
     MapeadorGlpi mapeadorGlpi(@Value("${app.ti.glpi.fuso:UTC}") String fusoGlpi,
                               @Value("${app.ti.fuso:America/Sao_Paulo}") String fuso,
-                              @Value("${app.ti.softwares-categorias-ocultas:system}") List<String> categoriasOcultas) {
-        return new MapeadorGlpi(ZoneId.of(fusoGlpi), ZoneId.of(fuso), categoriasOcultas);
+                              @Value("${app.ti.softwares-categorias-ocultas:system}") List<String> categoriasOcultas,
+                              @Value("${app.ti.softwares-grupos:}") String grupos) {
+        return new MapeadorGlpi(ZoneId.of(fusoGlpi), ZoneId.of(fuso), categoriasOcultas, new ClassificadorSoftware(grupos));
     }
 
     @Bean

@@ -7,19 +7,25 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.net.http.HttpClient;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -30,18 +36,22 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 /**
- * REST API legada do GLPI 11 (apirest.php), só leitura. O GLPI é a fonte oficial do inventário; o portal não grava
- * nada lá.
+ * REST API legada do GLPI 11 (apirest.php). O GLPI é a fonte oficial do inventário e do patrimônio: o portal lê
+ * tudo e grava só o patrimônio (otherserial e estado do computador, infocom e fornecedores).
  * <p>
  * Sessão: /initSession com App-Token + user_token; o Session-Token é reaproveitado e, num 401, uma sessão nova é
  * aberta uma única vez. Os tokens nunca vão para o log.
  * <p>
- * Cache em memória de 5 min para a lista, para o SO de todos os computadores, para o inventário de cada um e para cada
- * ficha. Se o GLPI falhar, vale o último cache (mesmo vencido)
- * com fonteDisponivel=false; sem cache, 503. GLPI inacessível (conexão recusada ou timeout) faz esperar 1 min antes
- * de tentar de novo, para a tela não pagar o timeout de cada ficha enquanto ele estiver fora.
+ * Leitura: cache em memória de 5 min (lista, SO e firmwares de todos, estados, fornecedores, inventário e ficha de
+ * cada computador). Se o GLPI falhar, vale o último cache (mesmo vencido) com fonteDisponivel=false; sem cache, 503.
+ * GLPI inacessível (conexão recusada ou timeout) faz esperar 1 min antes de tentar de novo.
+ * <p>
+ * Escrita: sem cache e sem fallback. Falta de direito no GLPI vira {@link GlpiSemPermissaoException} (403), GLPI
+ * fora do ar vira 503 e outra recusa vira {@link GlpiRecusouException} (502). Depois de gravar, quem chama invalida
+ * o cache do computador com {@link #invalidar(int)}.
  */
 @Component
 @Slf4j
@@ -57,16 +67,34 @@ public class GlpiClient {
     private static final int FICHAS_EM_PARALELO = 4;
 
     static final String SEM_PERMISSAO = "ERROR_RIGHT_MISSING";
+    /** Recusa por direito: código da API ou a mensagem "You don't have permission" (em inglês ou traduzida). */
+    private static final Pattern TEXTO_SEM_PERMISSAO =
+            Pattern.compile("ERROR_RIGHT_MISSING|permission|permiss[aã]o", Pattern.CASE_INSENSITIVE);
 
     static final String URI_SESSAO = "/initSession";
     static final String URI_LISTA = "/Computer?expand_dropdowns=true&range=0-999";
-    static final String URI_FICHA = "/Computer/{id}?expand_dropdowns=true&with_devices=true&with_disks=true"
+    /** O que a lista e os alertas usam de cada computador. */
+    static final String URI_INVENTARIO = "/Computer/{id}?expand_dropdowns=true&with_devices=true&with_disks=true"
             + "&with_softwares=true&with_infocoms=true&with_networkports=true";
+    /** Ficha: o inventário mais histórico (_logs) e itens conectados (_connections, ex.: monitores). */
+    static final String URI_FICHA = URI_INVENTARIO + "&with_logs=true&with_connections=true";
     static final String URI_SISTEMAS = "/Computer/{id}/Item_OperatingSystem?expand_dropdowns=true";
-    /** SO de todos os itens numa chamada só (conferido no GLPI 11: responde 200 com o perfil Observer). */
+    /** SO de todos os itens numa chamada só (conferido no GLPI 11). */
     static final String URI_SISTEMAS_LOTE = "/Item_OperatingSystem?range=0-999&expand_dropdowns=true";
     /** ItemAntivirus é o nome no GLPI 11; ComputerAntivirus (GLPI 10) ainda responde, mas é o legado. */
     static final String URI_ANTIVIRUS = "/Computer/{id}/ItemAntivirus?expand_dropdowns=true";
+    /** Versão e data da BIOS ficam no modelo do firmware, não no Item_DeviceFirmware do computador. */
+    static final String URI_FIRMWARES = "/DeviceFirmware?range=0-999&expand_dropdowns=true";
+    static final String URI_ESTADOS = "/State?range=0-999";
+    static final String URI_FORNECEDORES = "/Supplier?range=0-999";
+    /** Estado atual para a edição: sem expand_dropdowns, para vir com os ids (estado, fornecedor). */
+    static final String URI_ATUAL = "/Computer/{id}?with_infocoms=true";
+    static final String URI_COMPUTADOR = "/Computer/{id}";
+    static final String URI_INFOCOMS = "/Infocom";
+    static final String URI_INFOCOM = "/Infocom/{id}";
+    static final String URI_FORNECEDOR_NOVO = "/Supplier";
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private final RestClient restClient;
     private final String appToken;
@@ -82,6 +110,9 @@ public class GlpiClient {
     private volatile Instant indisponivelAte;
     private volatile Entrada<JsonNode> lista;
     private volatile Entrada<JsonNode> sistemasLote;
+    private volatile Entrada<JsonNode> firmwares;
+    private volatile Entrada<JsonNode> estados;
+    private volatile Entrada<JsonNode> fornecedores;
     private final Map<Integer, Entrada<JsonNode>> inventarios = new ConcurrentHashMap<>();
     private final Map<Integer, Entrada<FichaGlpi>> fichas = new ConcurrentHashMap<>();
 
@@ -121,6 +152,8 @@ public class GlpiClient {
         return configurado;
     }
 
+    // ---- Leitura ----
+
     /** Array de computadores, como o GLPI devolve (inclui templates; os excluídos não vêm). */
     public DadoGlpi<JsonNode> computadores() {
         return obter(lista, () -> get(URI_LISTA), e -> lista = e, "a lista de computadores");
@@ -135,18 +168,35 @@ public class GlpiClient {
     }
 
     /**
-     * GET /Computer/{id} completo (devices, discos, softwares, infocoms, rede), sem SO e antivírus: é o que a lista e
-     * os alertas usam.
+     * Modelos de firmware (DeviceFirmware) com versão e data. Se o perfil não puder ler componentes, vem um array
+     * vazio: a ficha sai sem versão e data da BIOS, sem derrubar nada.
+     */
+    public DadoGlpi<JsonNode> firmwares() {
+        return obter(firmwares, () -> vazioSeRecusar(URI_FIRMWARES, "os firmwares"), e -> firmwares = e, "os firmwares");
+    }
+
+    /** Estados (State) cadastrados no GLPI, sem expand_dropdowns. */
+    public DadoGlpi<JsonNode> estados() {
+        return obter(estados, () -> get(URI_ESTADOS), e -> estados = e, "os estados");
+    }
+
+    /** Fornecedores (Supplier) cadastrados no GLPI. */
+    public DadoGlpi<JsonNode> fornecedores() {
+        return obter(fornecedores, () -> get(URI_FORNECEDORES), e -> fornecedores = e, "os fornecedores");
+    }
+
+    /**
+     * GET /Computer/{id} sem histórico e conexões: é o que a lista e os alertas usam.
      *
      * @throws EntityNotFoundException se o computador não existe no GLPI
      */
     public DadoGlpi<JsonNode> inventario(int id) {
-        return obter(inventarios.get(id), () -> get(URI_FICHA, id), e -> inventarios.put(id, e),
+        return obter(inventarios.get(id), () -> get(URI_INVENTARIO, id), e -> inventarios.put(id, e),
                 "o inventário do computador " + id);
     }
 
     /**
-     * Ficha completa (inventário + SO + antivírus, três chamadas em paralelo).
+     * Ficha completa (inventário com histórico e conexões + SO + antivírus, três chamadas em paralelo).
      *
      * @throws EntityNotFoundException se o computador não existe no GLPI
      */
@@ -169,11 +219,79 @@ public class GlpiClient {
         return resultado;
     }
 
+    // ---- Escrita ----
+
+    /**
+     * Computador como está agora no GLPI, sem cache e sem expand_dropdowns (estado e fornecedor da infocom vêm como
+     * id): é a base para saber o que mudou numa edição.
+     */
+    public JsonNode computadorAtual(int id) {
+        return escrever(HttpMethod.GET, URI_ATUAL, null, "ler o computador", id);
+    }
+
+    /** PUT /Computer/{id} com os campos informados (ex.: otherserial, states_id). */
+    public void atualizarComputador(int id, Map<String, Object> campos) {
+        Map<String, Object> input = new LinkedHashMap<>(campos);
+        input.put("id", id);
+        conferirResultado(escrever(HttpMethod.PUT, URI_COMPUTADOR, Map.of("input", input), "atualizar o computador", id),
+                "atualizar o computador");
+    }
+
+    /**
+     * Grava a infocom do computador: atualiza a existente ou, se ele ainda não tem (infocomId null), cria com
+     * itemtype=Computer e items_id.
+     *
+     * @return id da infocom
+     */
+    public int gravarInfocom(int computadorId, Integer infocomId, Map<String, Object> campos) {
+        Map<String, Object> input = new LinkedHashMap<>(campos);
+        if (infocomId == null) {
+            input.put("itemtype", "Computer");
+            input.put("items_id", computadorId);
+            JsonNode resposta = escrever(HttpMethod.POST, URI_INFOCOMS, Map.of("input", input), "criar a infocom");
+            return idCriado(resposta, "criar a infocom");
+        }
+        input.put("id", infocomId);
+        conferirResultado(escrever(HttpMethod.PUT, URI_INFOCOM, Map.of("input", input), "atualizar a infocom", infocomId),
+                "atualizar a infocom");
+        return infocomId;
+    }
+
+    /**
+     * Fornecedor pelo nome, sem diferenciar maiúsculas nem espaços nas pontas; cria se não existir. A busca é sempre
+     * numa lista lida agora, para não criar duplicado com o cache vencido.
+     *
+     * @return id do fornecedor
+     */
+    public int fornecedorPorNome(String nome) {
+        String procurado = nome.trim();
+        JsonNode atuais = escrever(HttpMethod.GET, URI_FORNECEDORES, null, "ler os fornecedores");
+        fornecedores = new Entrada<>(atuais, clock.instant());
+        for (JsonNode f : atuais) {
+            if (f.path("name").asString("").trim().equalsIgnoreCase(procurado) && f.path("id").asInt(0) > 0) {
+                return f.path("id").asInt();
+            }
+        }
+        JsonNode resposta = escrever(HttpMethod.POST, URI_FORNECEDOR_NOVO, Map.of("input", Map.of("name", procurado)),
+                "criar o fornecedor");
+        fornecedores = null;
+        return idCriado(resposta, "criar o fornecedor");
+    }
+
+    /** Descarta o cache do computador (inventário e ficha) e o da lista, depois de uma gravação. */
+    public void invalidar(int id) {
+        inventarios.remove(id);
+        fichas.remove(id);
+        lista = null;
+    }
+
     @PreDestroy
     void encerrar() {
         poolFichas.shutdownNow();
         poolSubchamadas.shutdownNow();
     }
+
+    // ---- Implementação: leitura ----
 
     private DadoGlpi<JsonNode> inventarioOuVazio(int id) {
         try {
@@ -203,6 +321,15 @@ public class GlpiClient {
         } catch (HttpClientErrorException e) {
             log.warn("GLPI recusou {} do computador {} ({}); a ficha segue sem esse dado", oQue, id, e.getStatusCode());
             return null;
+        }
+    }
+
+    private JsonNode vazioSeRecusar(String uri, String oQue) {
+        try {
+            return get(uri);
+        } catch (HttpClientErrorException e) {
+            log.warn("GLPI recusou {} ({}); seguindo sem esse dado", oQue, e.getStatusCode());
+            return JSON.createArrayNode();
         }
     }
 
@@ -245,27 +372,125 @@ public class GlpiClient {
     }
 
     private JsonNode get(String uri, Object... variaveis) {
+        return comSessao(token -> chamar(token, HttpMethod.GET, uri, null, variaveis));
+    }
+
+    // ---- Implementação: escrita ----
+
+    /** Chamada sem cache, com os erros do GLPI traduzidos para o portal (403, 404, 502, 503). */
+    private JsonNode escrever(HttpMethod metodo, String uri, Object corpo, String acao, Object... variaveis) {
+        exigirConfiguracao();
+        String json = corpo == null ? null : JSON.writeValueAsString(corpo);
+        try {
+            return comSessao(token -> chamar(token, metodo, uri, json, variaveis));
+        } catch (HttpClientErrorException e) {
+            String resposta = e.getResponseBodyAsString();
+            if (e.getStatusCode().value() == 404) {
+                throw new EntityNotFoundException("Equipamento não encontrado no GLPI");
+            }
+            if (e.getStatusCode().value() == 401 || e.getStatusCode().value() == 403
+                    || TEXTO_SEM_PERMISSAO.matcher(resposta).find()) {
+                log.warn("GLPI negou {} ({}): {}", acao, e.getStatusCode(), resposta);
+                throw new GlpiSemPermissaoException(semPermissao(acao));
+            }
+            log.warn("GLPI recusou {} ({}): {}", acao, e.getStatusCode(), resposta);
+            throw new GlpiRecusouException("O GLPI recusou " + acao + ": " + mensagemDoGlpi(resposta));
+        } catch (ResourceAccessException | HttpServerErrorException e) {
+            log.warn("GLPI indisponível ao {}: {}", acao, e.getMessage());
+            throw new ServicoIndisponivelException(MENSAGEM_INDISPONIVEL, e);
+        }
+    }
+
+    static String semPermissao(String acao) {
+        return "O usuário do portal no GLPI não tem permissão para " + acao
+                + ". Confira os direitos do perfil Portal no GLPI.";
+    }
+
+    /** PUT responde [{"5": true, "message": ""}]; um false ali é recusa, mesmo com HTTP 200. */
+    private static void conferirResultado(JsonNode resposta, String acao) {
+        if (resposta == null) {
+            return;
+        }
+        for (JsonNode item : resposta.isArray() ? resposta : List.of(resposta)) {
+            if (!item.isObject()) continue;
+            for (Map.Entry<String, JsonNode> campo : item.properties()) {
+                if (!campo.getKey().equals("message") && campo.getValue().isBoolean() && !campo.getValue().booleanValue()) {
+                    String mensagem = item.path("message").asString("");
+                    if (TEXTO_SEM_PERMISSAO.matcher(mensagem).find()) {
+                        throw new GlpiSemPermissaoException(semPermissao(acao));
+                    }
+                    throw new GlpiRecusouException("O GLPI recusou " + acao
+                            + (mensagem.isBlank() ? "" : ": " + mensagem));
+                }
+            }
+        }
+    }
+
+    /** POST responde {"id": 12, "message": ""}. */
+    private static int idCriado(JsonNode resposta, String acao) {
+        JsonNode item = resposta != null && resposta.isArray() && !resposta.isEmpty() ? resposta.get(0) : resposta;
+        int id = item != null ? item.path("id").asInt(0) : 0;
+        if (id <= 0) {
+            String mensagem = item != null ? item.path("message").asString("") : "";
+            if (TEXTO_SEM_PERMISSAO.matcher(mensagem).find()) {
+                throw new GlpiSemPermissaoException(semPermissao(acao));
+            }
+            throw new GlpiRecusouException("O GLPI não devolveu o id ao " + acao
+                    + (mensagem.isBlank() ? "" : ": " + mensagem));
+        }
+        return id;
+    }
+
+    /** Erro do GLPI vem como ["ERROR_GLPI_UPDATE", "mensagem"] ou [{"5": false, "message": "..."}]. */
+    static String mensagemDoGlpi(String corpo) {
+        try {
+            JsonNode no = JSON.readTree(corpo);
+            List<String> partes = new ArrayList<>();
+            for (JsonNode item : no.isArray() ? no : List.of(no)) {
+                if (item.isString() && !item.stringValue().startsWith("ERROR_")) {
+                    partes.add(item.stringValue());
+                } else if (item.isObject() && item.path("message").isString()) {
+                    partes.add(item.path("message").stringValue());
+                } else if (item.isArray()) {
+                    item.forEach(m -> { if (m.isString()) partes.add(m.stringValue()); });
+                }
+            }
+            String texto = String.join(" ", partes).trim();
+            if (!texto.isEmpty()) {
+                return texto;
+            }
+        } catch (RuntimeException e) {
+            // corpo não é JSON: vai como veio
+        }
+        String bruto = corpo == null ? "" : corpo.trim();
+        return bruto.isEmpty() ? "sem detalhe" : bruto.length() > 200 ? bruto.substring(0, 200) + "…" : bruto;
+    }
+
+    // ---- Sessão e HTTP ----
+
+    private JsonNode comSessao(java.util.function.Function<String, JsonNode> chamada) {
         String token = sessao();
         try {
-            return chamar(token, uri, variaveis);
+            return chamada.apply(token);
         } catch (HttpClientErrorException.Unauthorized e) {
-            // O GLPI também responde 401 para falta de permissão (ex.: _logs no perfil Observer): aí a sessão
-            // está boa e abrir outra não adianta
+            // O GLPI também responde 401 para falta de permissão: aí a sessão está boa e abrir outra não adianta
             if (e.getResponseBodyAsString().contains(SEM_PERMISSAO)) {
                 throw e;
             }
             log.info("Sessão do GLPI recusada (401); abrindo uma nova");
-            return chamar(renovarSessao(token), uri, variaveis);
+            return chamada.apply(renovarSessao(token));
         }
     }
 
-    private JsonNode chamar(String token, String uri, Object... variaveis) {
-        return restClient.get()
+    private JsonNode chamar(String token, HttpMethod metodo, String uri, String json, Object... variaveis) {
+        RestClient.RequestBodySpec req = restClient.method(metodo)
                 .uri(uri, variaveis)
                 .header("App-Token", appToken)
-                .header("Session-Token", token)
-                .retrieve()
-                .body(JsonNode.class);
+                .header("Session-Token", token);
+        if (json != null) {
+            req.contentType(MediaType.APPLICATION_JSON).body(json);
+        }
+        return req.retrieve().body(JsonNode.class);
     }
 
     private String sessao() {
