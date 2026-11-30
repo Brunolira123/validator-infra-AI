@@ -386,10 +386,11 @@ class MapeadorGlpiTest {
     void historicoDoGlpiEmPortugues() {
         EquipamentoGlpi e = mapeador.mapear(Fixtures.computadores().get(0), Fixtures.fichaComHistorico());
 
+        // logs.json: formato real do GLPI 11 (24 linhas, maioria ruído do inventário), valores fictícios
         assertThat(e.eventos()).extracting(EventoHistorico::em, EventoHistorico::tipo, EventoHistorico::descricao)
                 .containsExactlyInAnyOrder(
-                        tuple(LocalDateTime.of(2026, 1, 10, 10, 0), TipoEvento.OUTRO, "Cadastrado no GLPI"),
-                        // removido e adicionado no mesmo minuto: troca
+                        tuple(LocalDateTime.of(2026, 1, 10, 10, 0), TipoEvento.PATRIMONIO, "Nome: DESKTOP-TESTE01 → NOTE FINANCEIRO 01"),
+                        // removido e adicionado no mesmo minuto, nomes diferentes: troca
                         tuple(LocalDateTime.of(2026, 6, 1, 15, 0, 40), TipoEvento.COMPONENTE,
                                 "Disco trocado: TOSHIBA MQ01ABF050 → KINGSTON SNV2S50"),
                         // tamanho achado no pente que está hoje no computador
@@ -397,12 +398,28 @@ class MapeadorGlpiTest {
                                 "Memória 8 GB adicionada (DDR4 - 2667 - SODIMM)"),
                         tuple(LocalDateTime.of(2026, 9, 1, 12, 0), TipoEvento.USUARIO,
                                 "Usuário logado: maria.souza → joao.silva"),
-                        tuple(LocalDateTime.of(2026, 9, 2, 9, 30), TipoEvento.COMPONENTE, "Monitor conectado: DELL P2419H"),
+                        tuple(LocalDateTime.of(2026, 9, 2, 9, 30), TipoEvento.PATRIMONIO, "Estado: — → Em uso"),
+                        tuple(LocalDateTime.of(2026, 11, 27, 15, 0, 20), TipoEvento.PATRIMONIO, "Dados de compra cadastrados"),
                         tuple(LocalDateTime.of(2026, 11, 27, 15, 0, 30), TipoEvento.PATRIMONIO, "Patrimônio: — → 000143"));
-        // instalação de software e porta de rede ficam de fora
-        assertThat(e.eventos()).extracting(EventoHistorico::descricao).noneMatch(d -> d.contains("Chrome") || d.contains("Wi-Fi"));
+        // ruído fora: software, VM, antivírus, porta de rede, volume, última coleta, placa de rede e as peças
+        // redescobertas com o mesmo nome (placa de som e o pente no inventário de 30/11)
+        assertThat(e.eventos()).extracting(EventoHistorico::descricao)
+                .noneMatch(d -> d.contains("Edge") || d.contains("Realtek") || d.contains("Network") || d.contains("G:"));
         assertThat(e.eventos()).filteredOn(x -> x.descricao().startsWith("Patrimônio")).singleElement()
                 .extracting(EventoHistorico::usuario).isEqualTo("portal");
+        assertThat(e.eventos()).filteredOn(x -> x.descricao().startsWith("Nome")).singleElement()
+                .extracting(EventoHistorico::usuario).isEqualTo("glpi");
+    }
+
+    @Test
+    void conexoesVaziasComoNoNotebookSemMonitor() {
+        FichaGlpi ficha = Fixtures.fichaComHistorico();
+        // resposta real de um notebook sem monitor externo: "_connections": []
+        ((ObjectNode) ficha.computador()).putArray("_connections");
+
+        EquipamentoGlpi e = mapeador.mapear(Fixtures.computadores().get(0), ficha);
+
+        assertThat(e.hardware().monitores()).isEmpty();
     }
 
     @Test

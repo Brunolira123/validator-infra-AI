@@ -19,9 +19,10 @@ import java.util.Properties;
  * MAC, nome, contato, UUID, seriais e IPs trocados por valores fictícios. sistema-operacional.json
  * (Computer/1/Item_OperatingSystem) e antivirus.json (Computer/1/ItemAntivirus) também são reais, com nome, dono e
  * chave do Windows trocados. sistemas-lote.json é a chamada global Item_OperatingSystem real (1 linha), mais um
- * computador 2 e uma linha excluída sintéticos para testar a junção por id. logs.json (histórico do GLPI, no
- * formato bruto de glpi_logs) e firmwares.json (DeviceFirmware) são sintéticos: a amostra real veio sem direito
- * de ler o histórico e sem a chamada de firmwares.
+ * computador 2 e uma linha excluída sintéticos para testar a junção por id. logs.json segue a estrutura
+ * real de with_logs do GLPI 11 (objeto indexado por id, com o ruído do inventário), com valores fictícios.
+ * firmwares.json (DeviceFirmware) e o monitor de fichaComHistorico são sintéticos: o notebook da amostra veio com
+ * _connections vazio.
  */
 public final class Fixtures {
 
@@ -55,7 +56,7 @@ public final class Fixtures {
         return json("firmwares.json");
     }
 
-    /** Ficha real com o histórico sintético e um monitor conectado (with_logs e with_connections). */
+    /** Ficha real com o histórico (with_logs) e um monitor sintético conectado (with_connections). */
     public static FichaGlpi fichaComHistorico() {
         FichaGlpi ficha = ficha();
         tools.jackson.databind.node.ObjectNode c = (tools.jackson.databind.node.ObjectNode) ficha.computador();
