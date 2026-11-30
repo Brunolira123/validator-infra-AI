@@ -1,0 +1,153 @@
+{
+ "Peripheral": [
+  {
+   "assoc_id": "",
+   "itemtype_asset": "Computer",
+   "items_id_asset": "",
+   "itemtype_peripheral": "Peripheral",
+   "items_id_peripheral": "",
+   "assoc_is_dynamic": 1,
+   "id": 1,
+   "entities_id": "Root entity",
+   "name": "USB 2.0 multicard reader",
+   "date_mod": "2026-11-27 19:32:38",
+   "contact": "joao.silva@NOTE-FINANCEIRO-01",
+   "contact_num": null,
+   "users_id_tech": 0,
+   "comment": null,
+   "serial": "SERIE-PER-001",
+   "otherserial": null,
+   "locations_id": 0,
+   "peripheraltypes_id": 0,
+   "peripheralmodels_id": 0,
+   "brand": null,
+   "manufacturers_id": "Realtek Semiconductor Corp.",
+   "is_global": 0,
+   "is_deleted": 0,
+   "is_template": 0,
+   "template_name": null,
+   "users_id": 0,
+   "states_id": 0,
+   "ticket_tco": "0.0000",
+   "is_dynamic": 1,
+   "autoupdatesystems_id": "GLPI Native Inventory",
+   "uuid": null,
+   "date_creation": "2026-11-27 19:32:38",
+   "is_recursive": 0,
+   "links": [
+    {
+     "rel": null,
+     "href": "http://localhost/api.php/v1//1"
+    },
+    {
+     "rel": null,
+     "href": "http://localhost/api.php/v1//2"
+    },
+    {
+     "rel": "Entity",
+     "href": "http://localhost/api.php/v1/Entity/0"
+    }
+   ]
+  },
+  {
+   "assoc_id": "",
+   "itemtype_asset": "Computer",
+   "items_id_asset": "",
+   "itemtype_peripheral": "Peripheral",
+   "items_id_peripheral": "",
+   "assoc_is_dynamic": 1,
+   "id": 2,
+   "entities_id": "Root entity",
+   "name": "USB Composite Device",
+   "date_mod": "2026-11-27 19:32:38",
+   "contact": "joao.silva@NOTE-FINANCEIRO-01",
+   "contact_num": null,
+   "users_id_tech": 0,
+   "comment": null,
+   "serial": "SERIE-PER-002",
+   "otherserial": null,
+   "locations_id": 0,
+   "peripheraltypes_id": 0,
+   "peripheralmodels_id": 0,
+   "brand": null,
+   "manufacturers_id": "Generalplus Technology Inc.",
+   "is_global": 0,
+   "is_deleted": 0,
+   "is_template": 0,
+   "template_name": null,
+   "users_id": 0,
+   "states_id": 0,
+   "ticket_tco": "0.0000",
+   "is_dynamic": 1,
+   "autoupdatesystems_id": "GLPI Native Inventory",
+   "uuid": null,
+   "date_creation": "2026-11-27 19:32:38",
+   "is_recursive": 0,
+   "links": [
+    {
+     "rel": null,
+     "href": "http://localhost/api.php/v1//2"
+    },
+    {
+     "rel": null,
+     "href": "http://localhost/api.php/v1//2"
+    },
+    {
+     "rel": "Entity",
+     "href": "http://localhost/api.php/v1/Entity/0"
+    }
+   ]
+  }
+ ],
+ "Monitor": [
+  {
+   "assoc_id": "",
+   "itemtype_asset": "Computer",
+   "items_id_asset": "",
+   "itemtype_peripheral": "Monitor",
+   "items_id_peripheral": "",
+   "assoc_is_dynamic": 1,
+   "id": 3,
+   "entities_id": "Root entity",
+   "name": "DELL P2419H",
+   "date_mod": "2026-11-27 19:32:38",
+   "contact": "joao.silva@NOTE-FINANCEIRO-01",
+   "contact_num": null,
+   "users_id_tech": 0,
+   "comment": null,
+   "serial": "MON-TESTE-001",
+   "otherserial": null,
+   "size": "23.80",
+   "have_micro": 0,
+   "have_speaker": 0,
+   "have_subd": 0,
+   "have_bnc": 0,
+   "have_dvi": 0,
+   "have_pivot": 0,
+   "have_hdmi": 1,
+   "have_displayport": 1,
+   "locations_id": 0,
+   "monitortypes_id": 0,
+   "monitormodels_id": "P2419H",
+   "manufacturers_id": "Dell Inc.",
+   "is_global": 0,
+   "is_deleted": 0,
+   "is_template": 0,
+   "template_name": null,
+   "users_id": 0,
+   "states_id": "Em uso",
+   "ticket_tco": "0.0000",
+   "is_dynamic": 1,
+   "autoupdatesystems_id": "GLPI Native Inventory",
+   "uuid": null,
+   "date_creation": "2026-11-27 19:32:38",
+   "is_recursive": 0,
+   "links": [
+    {
+     "rel": "Entity",
+     "href": "http://localhost/api.php/v1/Entity/0"
+    }
+   ]
+  }
+ ]
+}

@@ -124,6 +124,10 @@ class TiIntegrationTest {
         when(glpi.ficha(1)).thenAnswer(i -> new DadoGlpi<>(Fixtures.fichaComHistorico(), true, LIDO_EM));
         when(glpi.computadorAtual(1)).thenAnswer(i -> json(ATUAL_VAZIO));
         when(glpi.fornecedorPorNome(any())).thenReturn(3);
+        // 1.12: sem periféricos, monitores nem impressoras nestes testes
+        when(glpi.itens(any())).thenAnswer(i -> new DadoGlpi<>(json("[]"), true, LIDO_EM));
+        when(glpi.ligacoes()).thenAnswer(i -> new DadoGlpi<>(json("[]"), true, LIDO_EM));
+        when(glpi.infocoms()).thenAnswer(i -> new DadoGlpi<>(json("[]"), true, LIDO_EM));
     }
 
     // ---- Perfis ----
@@ -488,7 +492,7 @@ class TiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.responsavel").doesNotExist());
 
-        assertThat(responsavelRepo.findById(1)).isEmpty();
+        assertThat(responsavelRepo.findById(br.com.vrinteriorpaulista.validator_infra.ti.entity.ResponsavelId.computador(1))).isEmpty();
         assertThat(alteracaoRepo.findByGlpiIdOrderByEmDescIdDesc(1)).extracting(Alteracao::getCampo, Alteracao::getDe, Alteracao::getPara)
                 .containsExactlyInAnyOrder(tuple("responsavel", "Carla", null), tuple("responsavelDesde", "05/01/2024", null),
                         tuple("responsavelObservacao", "Notebook com carregador", null));
@@ -506,7 +510,7 @@ class TiIntegrationTest {
                 .andExpect(jsonPath("$.responsavel.desde").value("2024-01-05"))
                 .andExpect(jsonPath("$.responsavel.observacao").value("obs"));
 
-        Responsavel r = responsavelRepo.findById(1).orElseThrow();
+        Responsavel r = responsavelRepo.findById(br.com.vrinteriorpaulista.validator_infra.ti.entity.ResponsavelId.computador(1)).orElseThrow();
         assertThat(r.getAlteradoPor()).isEqualTo("admin");
         assertThat(alteracaoRepo.findByGlpiIdOrderByEmDescIdDesc(1)).singleElement()
                 .extracting(Alteracao::getCampo, Alteracao::getDe, Alteracao::getPara)

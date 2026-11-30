@@ -72,7 +72,7 @@ public class TiController {
         return service.ficha(id, incluirSistema);
     }
 
-    @Operation(summary = "Edita o patrimônio (grava no GLPI) e o responsável (no portal)",
+    @Operation(summary = "Edita o patrimônio de um computador (alias de PUT /itens/computador/{id}/patrimonio, com a ficha na resposta)",
             description = "Campo ausente não muda; null apaga. Responde com a ficha atualizada. 403 se o perfil do "
                     + "usuário do portal no GLPI não tiver o direito; 503 com o GLPI fora; 502 se o GLPI recusar.")
     @PutMapping("/equipamentos/{id}/patrimonio")
@@ -86,10 +86,11 @@ public class TiController {
         return patrimonioService.alteracoes(id);
     }
 
-    @Operation(summary = "Estados do GLPI que podem ser usados em computador")
+    @Operation(summary = "Estados do GLPI que podem ser usados no tipo de item",
+            description = "tipo: computador (padrão), monitor, periferico ou impressora.")
     @GetMapping("/estados")
-    public List<ItemCadastroGlpi> estados() {
-        return patrimonioService.estados();
+    public List<ItemCadastroGlpi> estados(@RequestParam(defaultValue = "computador") String tipo) {
+        return patrimonioService.estados(br.com.vrinteriorpaulista.validator_infra.ti.dto.TipoItem.doSlug(tipo));
     }
 
     @Operation(summary = "Fornecedores do GLPI para autocompletar (até 20)")

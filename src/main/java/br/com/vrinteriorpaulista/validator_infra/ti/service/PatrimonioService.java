@@ -5,6 +5,9 @@ import br.com.vrinteriorpaulista.validator_infra.ti.dto.AlteracaoDto;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.EventoHistorico.TipoEvento;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.ItemCadastroGlpi;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.PatrimonioResponse;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.TipoItem;
+import br.com.vrinteriorpaulista.validator_infra.ti.entity.ResponsavelId;
 import br.com.vrinteriorpaulista.validator_infra.ti.entity.Alteracao;
 import br.com.vrinteriorpaulista.validator_infra.ti.entity.Responsavel;
 import br.com.vrinteriorpaulista.validator_infra.ti.glpi.GlpiClient;
@@ -36,8 +39,10 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Edição do patrimônio pelo portal. Patrimônio (otherserial), estado e aquisição (infocom) são gravados no GLPI;
- * responsável fica no portal. Campo ausente no corpo não muda; null explícito apaga.
+ * Edição do patrimônio pelo portal, para qualquer bem do GLPI (computador, monitor, periférico, impressora).
+ * Patrimônio (otherserial), estado e aquisição (infocom) são gravados no GLPI; responsável fica no portal, por
+ * (itemtype, id). Campo ausente no corpo não muda; null explícito apaga. Celular plugado no USB (MTP) nunca vira
+ * patrimônio: cadastre o celular corporativo como periférico.
  * <p>
  * Ordem: valida tudo, grava o computador no GLPI, depois a infocom, depois o responsável no portal. Cada passo que
  * deu certo entra na auditoria (ti.alteracao) na hora, então uma falha no meio deixa registrado o que já mudou.
@@ -66,24 +71,33 @@ public class PatrimonioService {
             Map.entry("aquisicao.notaFiscal", new Rotulo("Nota fiscal", TipoEvento.PATRIMONIO)),
             Map.entry("aquisicao.valor", new Rotulo("Valor", TipoEvento.PATRIMONIO)),
             Map.entry("aquisicao.garantiaInicio", new Rotulo("Início da garantia", TipoEvento.PATRIMONIO)),
-            Map.entry("aquisicao.garantia", new Rotulo("Garantia", TipoEvento.PATRIMONIO)));
+            Map.entry("aquisicao.garantia", new Rotulo("Garantia", TipoEvento.PATRIMONIO)),
+            Map.entry("cadastro", new Rotulo("Cadastrado no portal", TipoEvento.PATRIMONIO)),
+            Map.entry("nome", new Rotulo("Nome", TipoEvento.PATRIMONIO)),
+            Map.entry("tipo", new Rotulo("Tipo", TipoEvento.PATRIMONIO)),
+            Map.entry("fabricante", new Rotulo("Fabricante", TipoEvento.PATRIMONIO)),
+            Map.entry("modelo", new Rotulo("Modelo", TipoEvento.PATRIMONIO)),
+            Map.entry("serie", new Rotulo("Número de série", TipoEvento.PATRIMONIO)),
+            Map.entry("computador", new Rotulo("Computador", TipoEvento.PATRIMONIO)));
 
     private static final DateTimeFormatter DATA = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     private final GlpiClient glpi;
     private final TiService tiService;
+    private final ParqueService parque;
     private final ResponsavelRepository responsaveis;
     private final AlteracaoRepository alteracoes;
     private final UsuarioLogadoService usuarioLogado;
     private final TransactionTemplate transacao;
     private final Clock clock;
 
-    public PatrimonioService(GlpiClient glpi, TiService tiService, ResponsavelRepository responsaveis,
+    public PatrimonioService(GlpiClient glpi, TiService tiService, ParqueService parque, ResponsavelRepository responsaveis,
                              AlteracaoRepository alteracoes, UsuarioLogadoService usuarioLogado,
                              PlatformTransactionManager transacoes,
                              @Value("${app.ti.fuso:America/Sao_Paulo}") String fuso) {
         this.glpi = glpi;
         this.tiService = tiService;
+        this.parque = parque;
         this.responsaveis = responsaveis;
         this.alteracoes = alteracoes;
         this.usuarioLogado = usuarioLogado;
@@ -105,9 +119,15 @@ public class PatrimonioService {
 
     /** Estados que podem ser usados em computador, por nome. */
     public List<ItemCadastroGlpi> estados() {
+        return estados(TipoItem.COMPUTADOR);
+    }
+
+    /** Estados que podem ser usados no tipo de item (is_visible_computer, is_visible_peripheral...), por nome. */
+    public List<ItemCadastroGlpi> estados(TipoItem tipo) {
         glpi.exigirConfiguracao();
+        String visivel = tipo.campoEstadoVisivel();
         return MapeadorGlpi.itens(glpi.estados().dados()).stream()
-                .filter(s -> !s.has("is_visible_computer") || s.path("is_visible_computer").asInt(1) != 0)
+                .filter(s -> !s.has(visivel) || s.path(visivel).asInt(1) != 0)
                 .map(s -> new ItemCadastroGlpi(s.path("id").asInt(), nomeDoCadastro(s)))
                 .filter(s -> s.id() > 0 && s.nome() != null)
                 .sorted(Comparator.comparing(ItemCadastroGlpi::nome, String.CASE_INSENSITIVE_ORDER))
@@ -129,8 +149,12 @@ public class PatrimonioService {
     }
 
     public List<AlteracaoDto> alteracoes(int id) {
+        return alteracoes(TipoItem.COMPUTADOR, id);
+    }
+
+    public List<AlteracaoDto> alteracoes(TipoItem tipo, int id) {
         glpi.exigirConfiguracao();
-        return alteracoes.findByGlpiIdOrderByEmDescIdDesc(id).stream()
+        return alteracoes.findByItemtypeAndGlpiIdOrderByEmDescIdDesc(tipo.itemtype(), id).stream()
                 .map(a -> new AlteracaoDto(a.getId(), a.getCampo(), a.getDe(), a.getPara(), a.getUsuario(),
                         LocalDateTime.ofInstant(a.getEm(), clock.getZone())))
                 .toList();
@@ -138,14 +162,34 @@ public class PatrimonioService {
 
     // ---- Edição ----
 
+    /** Endpoint da 1.11 (computador): responde com a ficha. */
     public FichaEquipamentoResponse salvar(int id, JsonNode corpo) {
+        aplicar(TipoItem.COMPUTADOR, id, corpo);
+        return tiService.ficha(id, false);
+    }
+
+    /** Qualquer tipo: responde com a linha do item na tela Patrimônio. */
+    public PatrimonioResponse.Item salvar(TipoItem tipo, int id, JsonNode corpo) {
+        aplicar(tipo, id, corpo);
+        return parque.itemPatrimonio(tipo, id);
+    }
+
+    /** Grava o patrimônio do item; usado também pelo cadastro de periféricos. */
+    void aplicar(TipoItem tipo, int id, JsonNode corpo) {
         glpi.exigirConfiguracao();
         Pedido pedido = Pedido.ler(corpo);
         String login = usuarioLogado.atual().login();
+        String itemtype = tipo.itemtype();
 
-        JsonNode atual = glpi.computadorAtual(id); // 404 se o computador não existe
-        Responsavel responsavelAtual = responsaveis.findById(id).orElse(null);
+        boolean computador_ = tipo == TipoItem.COMPUTADOR;
+        JsonNode atual = computador_ ? glpi.computadorAtual(id) : glpi.itemAtual(itemtype, id); // 404 se não existe
+        Responsavel responsavelAtual = responsaveis.findById(new ResponsavelId(itemtype, id)).orElse(null);
         validarResponsavel(pedido, responsavelAtual);
+        if (tipo == TipoItem.PERIFERICO && pedido.patrimonio().presente() && pedido.patrimonio().valor() != null
+                && ClassificadorPeriferico.celularUsb(MapeadorGlpi.texto(atual, "name"), atual.path("is_dynamic").asInt(0) == 1)) {
+            throw new IllegalArgumentException("Celular conectado por USB (MTP) não vira patrimônio. "
+                    + "Cadastre o celular corporativo como periférico.");
+        }
 
         // ---- Computador: otherserial e states_id ----
         Map<String, Object> computador = new LinkedHashMap<>();
@@ -156,7 +200,7 @@ public class PatrimonioService {
             String para = pedido.patrimonio().valor();
             if (!Objects.equals(de, para)) {
                 computador.put("otherserial", para == null ? "" : para);
-                auditoriaComputador.add(new Alteracao(id, "patrimonio", de, para, login, agora));
+                auditoriaComputador.add(new Alteracao(itemtype, id, "patrimonio", de, para, login, agora));
             }
         }
         if (pedido.estadoId().presente()) {
@@ -168,7 +212,7 @@ public class PatrimonioService {
             }
             if (!Objects.equals(de, para)) {
                 computador.put("states_id", para == null ? 0 : para);
-                auditoriaComputador.add(new Alteracao(id, "estado", nomeOuId(nomes, de), nomeOuId(nomes, para), login, agora));
+                auditoriaComputador.add(new Alteracao(itemtype, id, "estado", nomeOuId(nomes, de), nomeOuId(nomes, para), login, agora));
             }
         }
 
@@ -178,41 +222,48 @@ public class PatrimonioService {
         Map<String, Object> campos = new LinkedHashMap<>();
         List<Alteracao> auditoriaInfocom = new ArrayList<>();
         if (pedido.aquisicao().presente()) {
-            compararInfocom(id, pedido.aquisicao().valor(), infocom, campos, auditoriaInfocom, login, agora);
+            compararInfocom(itemtype, id, pedido.aquisicao().valor(), infocom, campos, auditoriaInfocom, login, agora);
         }
 
         try {
             if (!computador.isEmpty()) {
-                glpi.atualizarComputador(id, computador);
+                if (computador_) glpi.atualizarComputador(id, computador);
+                else glpi.atualizarItem(itemtype, id, computador);
                 alteracoes.saveAll(auditoriaComputador);
             }
             if (!campos.isEmpty() && (infocomId != null || campos.values().stream().anyMatch(PatrimonioService::preenchido))) {
-                glpi.gravarInfocom(id, infocomId, campos);
+                if (computador_) glpi.gravarInfocom(id, infocomId, campos);
+                else glpi.gravarInfocom(itemtype, id, infocomId, campos);
                 alteracoes.saveAll(auditoriaInfocom);
             }
         } finally {
-            glpi.invalidar(id);
+            if (computador_) glpi.invalidar(id);
+            else glpi.invalidarItem(itemtype, id);
         }
 
-        transacao.executeWithoutResult(s -> salvarResponsavel(id, pedido, responsavelAtual, login));
-        return tiService.ficha(id, false);
+        transacao.executeWithoutResult(s -> salvarResponsavel(itemtype, id, pedido, responsavelAtual, login));
     }
 
-    private void compararInfocom(int id, Aquisicao novo, JsonNode atual, Map<String, Object> campos,
+    /** Linha de auditoria feita fora do editor (cadastro, vínculo). */
+    void auditar(String itemtype, int id, String campo, String de, String para) {
+        alteracoes.save(new Alteracao(itemtype, id, campo, de, para, usuarioLogado.atual().login(), clock.instant()));
+    }
+
+    private void compararInfocom(String itemtype, int id, Aquisicao novo, JsonNode atual, Map<String, Object> campos,
                                  List<Alteracao> auditoria, String login, Instant agora) {
         JsonNode inf = atual != null ? atual : tools.jackson.databind.node.JsonNodeFactory.instance.objectNode();
         Aquisicao apagar = Aquisicao.TUDO_NULL;
         Aquisicao a = novo != null ? novo : apagar;
 
         if (a.dataCompra().presente()) {
-            data(inf, "buy_date", a.dataCompra().valor(), "aquisicao.dataCompra", id, campos, auditoria, login, agora);
+            data(inf, "buy_date", a.dataCompra().valor(), "aquisicao.dataCompra", itemtype, id, campos, auditoria, login, agora);
         }
         if (a.notaFiscal().presente()) {
             String de = MapeadorGlpi.texto(inf, "bill");
             String para = a.notaFiscal().valor();
             if (!Objects.equals(de, para)) {
                 campos.put("bill", para == null ? "" : para);
-                auditoria.add(new Alteracao(id, "aquisicao.notaFiscal", de, para, login, agora));
+                auditoria.add(new Alteracao(itemtype, id, "aquisicao.notaFiscal", de, para, login, agora));
             }
         }
         if (a.valor().presente()) {
@@ -220,11 +271,11 @@ public class PatrimonioService {
             BigDecimal para = a.valor().valor();
             if (!(de == null ? para == null : para != null && de.compareTo(para) == 0)) {
                 campos.put("value", para == null ? 0 : para);
-                auditoria.add(new Alteracao(id, "aquisicao.valor", moeda(de), moeda(para), login, agora));
+                auditoria.add(new Alteracao(itemtype, id, "aquisicao.valor", moeda(de), moeda(para), login, agora));
             }
         }
         if (a.garantiaInicio().presente()) {
-            data(inf, "warranty_date", a.garantiaInicio().valor(), "aquisicao.garantiaInicio", id, campos, auditoria, login, agora);
+            data(inf, "warranty_date", a.garantiaInicio().valor(), "aquisicao.garantiaInicio", itemtype, id, campos, auditoria, login, agora);
         }
         if (a.garantiaMeses().presente() || a.garantiaVitalicia().presente()) {
             int de = MapeadorGlpi.inteiro(inf, "warranty_duration") == null ? 0 : MapeadorGlpi.inteiro(inf, "warranty_duration");
@@ -238,7 +289,7 @@ public class PatrimonioService {
             }
             if (para != de) {
                 campos.put("warranty_duration", para);
-                auditoria.add(new Alteracao(id, "aquisicao.garantia", garantia(de), garantia(para), login, agora));
+                auditoria.add(new Alteracao(itemtype, id, "aquisicao.garantia", garantia(de), garantia(para), login, agora));
             }
         }
         if (a.fornecedor().presente()) {
@@ -248,24 +299,24 @@ public class PatrimonioService {
             if (para == null) {
                 if (deId != null) {
                     campos.put("suppliers_id", 0);
-                    auditoria.add(new Alteracao(id, "aquisicao.fornecedor", deNome, null, login, agora));
+                    auditoria.add(new Alteracao(itemtype, id, "aquisicao.fornecedor", deNome, null, login, agora));
                 }
             } else if (deNome == null || !deNome.trim().equalsIgnoreCase(para)) {
                 int paraId = glpi.fornecedorPorNome(para); // procura sem maiúsculas e cria se não achar
                 if (!Objects.equals(deId, paraId)) {
                     campos.put("suppliers_id", paraId);
-                    auditoria.add(new Alteracao(id, "aquisicao.fornecedor", deNome, para, login, agora));
+                    auditoria.add(new Alteracao(itemtype, id, "aquisicao.fornecedor", deNome, para, login, agora));
                 }
             }
         }
     }
 
-    private static void data(JsonNode inf, String campoGlpi, LocalDate para, String campo, int id,
+    private static void data(JsonNode inf, String campoGlpi, LocalDate para, String campo, String itemtype, int id,
                              Map<String, Object> campos, List<Alteracao> auditoria, String login, Instant agora) {
         LocalDate de = MapeadorGlpi.data(inf, campoGlpi);
         if (!Objects.equals(de, para)) {
             campos.put(campoGlpi, para == null ? null : para.toString());
-            auditoria.add(new Alteracao(id, campo, formatar(de), formatar(para), login, agora));
+            auditoria.add(new Alteracao(itemtype, id, campo, formatar(de), formatar(para), login, agora));
         }
     }
 
@@ -277,7 +328,7 @@ public class PatrimonioService {
         }
     }
 
-    private void salvarResponsavel(int id, Pedido p, Responsavel atual, String login) {
+    private void salvarResponsavel(String itemtype, int id, Pedido p, Responsavel atual, String login) {
         if (!p.responsavel().presente() && !p.responsavelDesde().presente() && !p.responsavelObservacao().presente()) {
             return;
         }
@@ -285,30 +336,30 @@ public class PatrimonioService {
         List<Alteracao> auditoria = new ArrayList<>();
         if (p.responsavel().presente() && p.responsavel().valor() == null) {
             if (atual != null) {
-                auditoria.add(new Alteracao(id, "responsavel", atual.getNome(), null, login, agora));
+                auditoria.add(new Alteracao(itemtype, id, "responsavel", atual.getNome(), null, login, agora));
                 if (atual.getDesde() != null) {
-                    auditoria.add(new Alteracao(id, "responsavelDesde", formatar(atual.getDesde()), null, login, agora));
+                    auditoria.add(new Alteracao(itemtype, id, "responsavelDesde", formatar(atual.getDesde()), null, login, agora));
                 }
                 if (atual.getObservacao() != null) {
-                    auditoria.add(new Alteracao(id, "responsavelObservacao", atual.getObservacao(), null, login, agora));
+                    auditoria.add(new Alteracao(itemtype, id, "responsavelObservacao", atual.getObservacao(), null, login, agora));
                 }
                 responsaveis.delete(atual);
             }
             alteracoes.saveAll(auditoria);
             return;
         }
-        Responsavel r = atual != null ? atual : new Responsavel(id, null, null, null, login, agora);
+        Responsavel r = atual != null ? atual : new Responsavel(itemtype, id, null, null, null, login, agora);
         if (p.responsavel().presente() && !Objects.equals(r.getNome(), p.responsavel().valor())) {
-            auditoria.add(new Alteracao(id, "responsavel", r.getNome(), p.responsavel().valor(), login, agora));
+            auditoria.add(new Alteracao(itemtype, id, "responsavel", r.getNome(), p.responsavel().valor(), login, agora));
             r.setNome(p.responsavel().valor());
         }
         if (p.responsavelDesde().presente() && !Objects.equals(r.getDesde(), p.responsavelDesde().valor())) {
-            auditoria.add(new Alteracao(id, "responsavelDesde", formatar(r.getDesde()), formatar(p.responsavelDesde().valor()),
+            auditoria.add(new Alteracao(itemtype, id, "responsavelDesde", formatar(r.getDesde()), formatar(p.responsavelDesde().valor()),
                     login, agora));
             r.setDesde(p.responsavelDesde().valor());
         }
         if (p.responsavelObservacao().presente() && !Objects.equals(r.getObservacao(), p.responsavelObservacao().valor())) {
-            auditoria.add(new Alteracao(id, "responsavelObservacao", r.getObservacao(), p.responsavelObservacao().valor(),
+            auditoria.add(new Alteracao(itemtype, id, "responsavelObservacao", r.getObservacao(), p.responsavelObservacao().valor(),
                     login, agora));
             r.setObservacao(p.responsavelObservacao().valor());
         }

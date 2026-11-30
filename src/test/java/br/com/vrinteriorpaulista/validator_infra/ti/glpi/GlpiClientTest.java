@@ -328,6 +328,142 @@ class GlpiClientTest {
         servidor.verify();
     }
 
+    // ---- Periféricos (1.12) ----
+
+    private static final String LIGACAO_11 = BASE + "/Glpi%5CAsset%5CAsset_PeripheralAsset";
+
+    @Test
+    void ligacoesEmLoteNoNomeDoGlpi11ComCache() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(once(), requestTo(LIGACAO_11 + "?range=0-999")).andExpect(method(GET))
+                .andRespond(json(Fixtures.texto("ligacoes.json")));
+
+        DadoGlpi<JsonNode> ligacoes = glpi.ligacoes();
+        glpi.ligacoes();
+
+        assertThat(ligacoes.dados()).hasSize(6);
+        assertThat(ligacoes.dados().get(5).path("itemtype_peripheral").asString()).isEqualTo("Peripheral");
+        assertThat(ligacoes.dados().get(5).path("items_id_asset").asInt()).isEqualTo(1);
+        servidor.verify();
+    }
+
+    @Test
+    void semAsset_PeripheralAssetTentaOComputer_ItemDoGlpi10() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(once(), requestTo(LIGACAO_11 + "?range=0-999"))
+                .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON)
+                        .body("[\"ERROR_RESOURCE_NOT_FOUND_NOR_COMMONDBTM\",\"resource not found or not an instance of CommonDBTM\"]"));
+        servidor.expect(once(), requestTo(BASE + "/Computer_Item?range=0-999"))
+                .andRespond(json("[{\"id\":9,\"computers_id\":1,\"itemtype\":\"Monitor\",\"items_id\":3,\"is_deleted\":0,\"is_dynamic\":1}]"));
+        servidor.expect(once(), requestTo(BASE + "/Computer_Item")).andExpect(method(POST))
+                .andExpect(jsonPath("$.input.computers_id").value(1))
+                .andExpect(jsonPath("$.input.itemtype").value("Peripheral"))
+                .andExpect(jsonPath("$.input.items_id").value(5))
+                .andRespond(withStatus(HttpStatus.CREATED).contentType(MediaType.APPLICATION_JSON).body("{\"id\":10,\"message\":\"\"}"));
+
+        JsonNode ligacoes = glpi.ligacoes().dados();
+        // a gravação usa o nome que respondeu
+        glpi.vincular("Peripheral", 5, 1);
+
+        assertThat(ligacoes).singleElement().satisfies(l -> {
+            assertThat(l.path("itemtype_asset").asString()).isEqualTo("Computer");
+            assertThat(l.path("items_id_asset").asInt()).isEqualTo(1);
+            assertThat(l.path("itemtype_peripheral").asString()).isEqualTo("Monitor");
+            assertThat(l.path("items_id_peripheral").asInt()).isEqualTo(3);
+        });
+        servidor.verify();
+    }
+
+    @Test
+    void vinculaTrocaEDesvinculaPelaLigacao() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(once(), requestTo(LIGACAO_11 + "?range=0-999")).andRespond(json("[]"));
+        servidor.expect(once(), requestTo(LIGACAO_11)).andExpect(method(POST))
+                .andExpect(jsonPath("$.input.itemtype_asset").value("Computer"))
+                .andExpect(jsonPath("$.input.items_id_asset").value(1))
+                .andExpect(jsonPath("$.input.itemtype_peripheral").value("Peripheral"))
+                .andExpect(jsonPath("$.input.items_id_peripheral").value(8))
+                .andRespond(withStatus(HttpStatus.CREATED).contentType(MediaType.APPLICATION_JSON).body("{\"id\":11,\"message\":\"\"}"));
+        servidor.expect(once(), requestTo(LIGACAO_11 + "/11")).andExpect(method(PUT))
+                .andExpect(jsonPath("$.input.id").value(11))
+                .andExpect(jsonPath("$.input.items_id_asset").value(2))
+                .andRespond(json("[{\"11\":true,\"message\":\"\"}]"));
+        servidor.expect(once(), requestTo(LIGACAO_11 + "/11")).andExpect(method(org.springframework.http.HttpMethod.DELETE))
+                .andRespond(json("[{\"11\":true,\"message\":\"\"}]"));
+
+        assertThat(glpi.vincular("Peripheral", 8, 1)).isEqualTo(11);
+        glpi.moverVinculo(11, 2);
+        glpi.desvincular(11);
+        servidor.verify();
+    }
+
+    @Test
+    void cadastraOPerifericoComTipoNovo() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(once(), requestTo(BASE + "/PeripheralType?range=0-999"))
+                .andRespond(json("[{\"id\":1,\"name\":\"Mouse\"}]"));
+        servidor.expect(once(), requestTo(BASE + "/PeripheralType")).andExpect(method(POST))
+                .andExpect(jsonPath("$.input.name").value("Headset"))
+                .andRespond(withStatus(HttpStatus.CREATED).contentType(MediaType.APPLICATION_JSON).body("{\"id\":2,\"message\":\"\"}"));
+        servidor.expect(once(), requestTo(BASE + "/Manufacturer?range=0-999"))
+                .andRespond(json("[{\"id\":5,\"name\":\"GN Audio\"}]"));
+        servidor.expect(once(), requestTo(BASE + "/Peripheral")).andExpect(method(POST))
+                .andExpect(jsonPath("$.input.name").value("Jabra Evolve2 65"))
+                .andExpect(jsonPath("$.input.peripheraltypes_id").value(2))
+                .andRespond(withStatus(HttpStatus.CREATED).contentType(MediaType.APPLICATION_JSON).body("{\"id\":8,\"message\":\"\"}"));
+
+        assertThat(glpi.cadastroPorNome("PeripheralType", "Headset", "o tipo de periférico")).isEqualTo(2);
+        assertThat(glpi.cadastroPorNome("Manufacturer", " gn audio ", "o fabricante")).isEqualTo(5); // sem POST
+        assertThat(glpi.criarItem("Peripheral", Map.of("name", "Jabra Evolve2 65", "peripheraltypes_id", 2))).isEqualTo(8);
+        servidor.verify();
+    }
+
+    @Test
+    void semDireitoDeCriarPerifericoVira403() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(once(), requestTo(BASE + "/Peripheral")).andExpect(method(POST))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON)
+                        .body("[\"ERROR_RIGHT_MISSING\",\"You don't have permission to perform this action.\"]"));
+
+        assertThatThrownBy(() -> glpi.criarItem("Peripheral", Map.of("name", "X")))
+                .isInstanceOf(GlpiSemPermissaoException.class)
+                .hasMessage("O usuário do portal no GLPI não tem permissão para cadastrar o periférico. "
+                        + "Confira os direitos do perfil Portal no GLPI.");
+    }
+
+    @Test
+    void listaDeUmTipoSemDireitoVemVazia() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(once(), requestTo(BASE + "/Printer?expand_dropdowns=true&range=0-999"))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON)
+                        .body("[\"ERROR_RIGHT_MISSING\",\"You don't have permission to perform this action.\"]"));
+        servidor.expect(once(), requestTo(BASE + "/Monitor?expand_dropdowns=true&range=0-999"))
+                .andRespond(json(Fixtures.texto("monitores.json")));
+
+        assertThat(glpi.itens("Printer").dados()).isEmpty();
+        assertThat(glpi.itens("Monitor").dados()).hasSize(2);
+        servidor.verify();
+    }
+
+    @Test
+    void infocomDeUmPerifericoECriadaComOItemtypeDele() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(once(), requestTo(BASE + "/Infocom")).andExpect(method(POST))
+                .andExpect(jsonPath("$.input.itemtype").value("Peripheral"))
+                .andExpect(jsonPath("$.input.items_id").value(8))
+                .andRespond(withStatus(HttpStatus.CREATED).contentType(MediaType.APPLICATION_JSON).body("{\"id\":12,\"message\":\"\"}"));
+
+        assertThat(glpi.gravarInfocom("Peripheral", 8, null, Map.of("value", 199))).isEqualTo(12);
+        servidor.verify();
+    }
+
     // ---- Escrita ----
 
     @Test

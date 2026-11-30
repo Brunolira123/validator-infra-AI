@@ -436,7 +436,7 @@ public class MapeadorGlpi {
 
     // ---- Patrimônio ----
 
-    private static Aquisicao aquisicao(JsonNode infocoms) {
+    static Aquisicao aquisicao(JsonNode infocoms) {
         JsonNode inf = infocoms.isArray() ? (infocoms.isEmpty() ? null : infocoms.get(0))
                 : infocoms.isObject() && !infocoms.isEmpty() ? infocoms : null;
         if (inf == null) {

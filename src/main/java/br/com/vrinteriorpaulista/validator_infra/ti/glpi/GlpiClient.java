@@ -40,13 +40,15 @@ import java.util.regex.Pattern;
 
 /**
  * REST API legada do GLPI 11 (apirest.php). O GLPI é a fonte oficial do inventário e do patrimônio: o portal lê
- * tudo e grava só o patrimônio (otherserial e estado do computador, infocom e fornecedores).
+ * tudo e grava o patrimônio (otherserial, estado, infocom e fornecedores) de computadores, monitores, periféricos e
+ * impressoras, cadastra periféricos (com tipo, fabricante e modelo) e liga periféricos aos computadores. Nada é
+ * apagado no GLPI, a não ser a ligação periférico-computador ao desvincular.
  * <p>
  * Sessão: /initSession com App-Token + user_token; o Session-Token é reaproveitado e, num 401, uma sessão nova é
  * aberta uma única vez. Os tokens nunca vão para o log.
  * <p>
- * Leitura: cache em memória de 5 min (lista, SO e firmwares de todos, estados, fornecedores, inventário e ficha de
- * cada computador). Se o GLPI falhar, vale o último cache (mesmo vencido) com fonteDisponivel=false; sem cache, 503.
+ * Leitura: cache em memória de 5 min (lista, SO e firmwares de todos, estados, fornecedores, monitores,
+ * periféricos, impressoras, ligações, infocoms e tipos de periférico em lote; inventário e ficha de cada computador). Se o GLPI falhar, vale o último cache (mesmo vencido) com fonteDisponivel=false; sem cache, 503.
  * GLPI inacessível (conexão recusada ou timeout) faz esperar 1 min antes de tentar de novo.
  * <p>
  * Escrita: sem cache e sem fallback. Falta de direito no GLPI vira {@link GlpiSemPermissaoException} (403), GLPI
@@ -93,6 +95,22 @@ public class GlpiClient {
     static final String URI_INFOCOMS = "/Infocom";
     static final String URI_INFOCOM = "/Infocom/{id}";
     static final String URI_FORNECEDOR_NOVO = "/Supplier";
+    /** Itens de um tipo (Monitor, Peripheral, Printer) em lote. */
+    static final String URI_ITENS = "/{itemtype}?expand_dropdowns=true&range=0-999";
+    /** Um item sem expand_dropdowns (estado e fornecedor como id), para a edição. */
+    static final String URI_ITEM_ATUAL = "/{itemtype}/{id}?with_infocoms=true";
+    static final String URI_ITEM = "/{itemtype}/{id}";
+    static final String URI_NOVO = "/{itemtype}";
+    static final String URI_LISTA_SIMPLES = "/{itemtype}?range=0-999";
+    /** Infocoms de todos os itens numa chamada (sem expand: items_id e suppliers_id como id). */
+    static final String URI_INFOCOMS_LOTE = "/Infocom?range=0-999";
+    static final String URI_TIPOS_PERIFERICO = "/PeripheralType?range=0-999";
+    /**
+     * Ligação periférico/monitor/impressora ao computador. No GLPI 11 é Glpi\Asset\Asset_PeripheralAsset (campos
+     * itemtype_asset, items_id_asset, itemtype_peripheral, items_id_peripheral, como vêm em _connections); no GLPI 10
+     * era Computer_Item. Tenta nessa ordem e guarda o que respondeu.
+     */
+    static final List<String> LIGACOES = List.of("Glpi\\Asset\\Asset_PeripheralAsset", "Computer_Item");
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -113,6 +131,12 @@ public class GlpiClient {
     private volatile Entrada<JsonNode> firmwares;
     private volatile Entrada<JsonNode> estados;
     private volatile Entrada<JsonNode> fornecedores;
+    private volatile Entrada<JsonNode> ligacoes;
+    private volatile Entrada<JsonNode> infocoms;
+    private volatile Entrada<JsonNode> tiposPeriferico;
+    private final Map<String, Entrada<JsonNode>> itensPorTipo = new ConcurrentHashMap<>();
+    /** Nome da ligação que respondeu (Asset_PeripheralAsset ou Computer_Item). */
+    private volatile String ligacao;
     private final Map<Integer, Entrada<JsonNode>> inventarios = new ConcurrentHashMap<>();
     private final Map<Integer, Entrada<FichaGlpi>> fichas = new ConcurrentHashMap<>();
 
@@ -186,6 +210,34 @@ public class GlpiClient {
     }
 
     /**
+     * Itens de um tipo do GLPI (Monitor, Peripheral, Printer), em lote, com expand_dropdowns. Sem direito de leitura,
+     * vem vazio (com um aviso no log) para não derrubar a lista de patrimônio.
+     */
+    public DadoGlpi<JsonNode> itens(String itemtype) {
+        return obter(itensPorTipo.get(itemtype), () -> vazioSeRecusar(URI_ITENS, "os itens " + itemtype, itemtype),
+                e -> itensPorTipo.put(itemtype, e), "os itens " + itemtype);
+    }
+
+    /**
+     * Ligações de periféricos, monitores e impressoras aos computadores, em lote. Normalizadas para
+     * {id, itemtype_asset, items_id_asset, itemtype_peripheral, items_id_peripheral, is_dynamic}, venham de
+     * Asset_PeripheralAsset (GLPI 11) ou de Computer_Item (GLPI 10).
+     */
+    public DadoGlpi<JsonNode> ligacoes() {
+        return obter(ligacoes, this::lerLigacoes, e -> ligacoes = e, "as ligações dos periféricos");
+    }
+
+    /** Infocoms de todos os itens (array, sem expand_dropdowns). */
+    public DadoGlpi<JsonNode> infocoms() {
+        return obter(infocoms, () -> vazioSeRecusar(URI_INFOCOMS_LOTE, "as infocoms"), e -> infocoms = e, "as infocoms");
+    }
+
+    /** Tipos de periférico (PeripheralType). */
+    public DadoGlpi<JsonNode> tiposPeriferico() {
+        return obter(tiposPeriferico, () -> get(URI_TIPOS_PERIFERICO), e -> tiposPeriferico = e, "os tipos de periférico");
+    }
+
+    /**
      * GET /Computer/{id} sem histórico e conexões: é o que a lista e os alertas usam.
      *
      * @throws EntityNotFoundException se o computador não existe no GLPI
@@ -237,6 +289,121 @@ public class GlpiClient {
                 "atualizar o computador");
     }
 
+    /** Item como está agora, sem cache e sem expand_dropdowns. Computer usa {@link #computadorAtual(int)}. */
+    public JsonNode itemAtual(String itemtype, int id) {
+        if ("Computer".equals(itemtype)) {
+            return computadorAtual(id);
+        }
+        return escrever(HttpMethod.GET, URI_ITEM_ATUAL, null, "ler o " + rotulo(itemtype), itemtype, id);
+    }
+
+    /** PUT /{itemtype}/{id}. Computer usa {@link #atualizarComputador(int, Map)}. */
+    public void atualizarItem(String itemtype, int id, Map<String, Object> campos) {
+        if ("Computer".equals(itemtype)) {
+            atualizarComputador(id, campos);
+            return;
+        }
+        Map<String, Object> input = new LinkedHashMap<>(campos);
+        input.put("id", id);
+        String acao = "atualizar o " + rotulo(itemtype);
+        conferirResultado(escrever(HttpMethod.PUT, URI_ITEM, Map.of("input", input), acao, itemtype, id), acao);
+    }
+
+    /** POST /{itemtype}. @return id do item criado */
+    public int criarItem(String itemtype, Map<String, Object> campos) {
+        String acao = "cadastrar o " + rotulo(itemtype);
+        int id = idCriado(escrever(HttpMethod.POST, URI_NOVO, Map.of("input", campos), acao, itemtype), acao);
+        itensPorTipo.remove(itemtype);
+        return id;
+    }
+
+    /**
+     * Item de uma lista suspensa pelo nome (PeripheralType, Manufacturer, PeripheralModel...), sem diferenciar
+     * maiúsculas nem espaços nas pontas; cria se não existir. Sempre numa lista lida agora.
+     *
+     * @return id do item
+     */
+    public int cadastroPorNome(String itemtype, String nome, String oQue) {
+        String procurado = nome.trim();
+        JsonNode atuais = escrever(HttpMethod.GET, URI_LISTA_SIMPLES, null, "ler " + oQue, itemtype);
+        for (JsonNode f : atuais) {
+            if (f.path("name").asString("").trim().equalsIgnoreCase(procurado) && f.path("id").asInt(0) > 0) {
+                return f.path("id").asInt();
+            }
+        }
+        String acao = "criar " + oQue;
+        int id = idCriado(escrever(HttpMethod.POST, URI_NOVO, Map.of("input", Map.of("name", procurado)), acao, itemtype), acao);
+        if ("PeripheralType".equals(itemtype)) tiposPeriferico = null;
+        if ("Supplier".equals(itemtype)) fornecedores = null;
+        return id;
+    }
+
+    /**
+     * Ligações atuais de um periférico, monitor ou impressora, lidas agora (sem cache), já normalizadas como em
+     * {@link #ligacoes()}.
+     */
+    public List<JsonNode> ligacoesDoItem(String itemtype, int id) {
+        String nome = nomeDaLigacao();
+        JsonNode todas = escrever(HttpMethod.GET, URI_LISTA_SIMPLES, null, "ler as ligações", nome);
+        List<JsonNode> doItem = new ArrayList<>();
+        for (JsonNode l : normalizarLigacoes(todas, nome)) {
+            if (itemtype.equals(l.path("itemtype_peripheral").asString("")) && l.path("items_id_peripheral").asInt(0) == id) {
+                doItem.add(l);
+            }
+        }
+        return doItem;
+    }
+
+    /** Liga o item ao computador. @return id da ligação */
+    public int vincular(String itemtype, int id, int computadorId) {
+        String nome = nomeDaLigacao();
+        Map<String, Object> input = new LinkedHashMap<>();
+        if (nome.equals("Computer_Item")) {
+            input.put("computers_id", computadorId);
+            input.put("itemtype", itemtype);
+            input.put("items_id", id);
+        } else {
+            input.put("itemtype_asset", "Computer");
+            input.put("items_id_asset", computadorId);
+            input.put("itemtype_peripheral", itemtype);
+            input.put("items_id_peripheral", id);
+        }
+        int criada = idCriado(escrever(HttpMethod.POST, URI_NOVO, Map.of("input", input), "ligar ao computador", nome),
+                "ligar ao computador");
+        ligacoes = null;
+        return criada;
+    }
+
+    /** Troca o computador de uma ligação existente. */
+    public void moverVinculo(int ligacaoId, int computadorId) {
+        String nome = nomeDaLigacao();
+        Map<String, Object> input = new LinkedHashMap<>();
+        input.put("id", ligacaoId);
+        input.put(nome.equals("Computer_Item") ? "computers_id" : "items_id_asset", computadorId);
+        conferirResultado(escrever(HttpMethod.PUT, URI_ITEM, Map.of("input", input), "trocar o computador", nome, ligacaoId),
+                "trocar o computador");
+        ligacoes = null;
+    }
+
+    /** Apaga só a ligação (o periférico continua no GLPI). */
+    public void desvincular(int ligacaoId) {
+        String nome = nomeDaLigacao();
+        conferirResultado(escrever(HttpMethod.DELETE, URI_ITEM, null, "desligar do computador", nome, ligacaoId),
+                "desligar do computador");
+        ligacoes = null;
+    }
+
+    /** Descarta o cache da lista do tipo, das ligações e das infocoms, depois de gravar num item. */
+    public void invalidarItem(String itemtype, int id) {
+        if ("Computer".equals(itemtype)) {
+            invalidar(id);
+        } else {
+            itensPorTipo.remove(itemtype);
+        }
+        ligacoes = null;
+        infocoms = null;
+    }
+
     /**
      * Grava a infocom do computador: atualiza a existente ou, se ele ainda não tem (infocomId null), cria com
      * itemtype=Computer e items_id.
@@ -244,10 +411,16 @@ public class GlpiClient {
      * @return id da infocom
      */
     public int gravarInfocom(int computadorId, Integer infocomId, Map<String, Object> campos) {
+        return gravarInfocom("Computer", computadorId, infocomId, campos);
+    }
+
+    /** Grava a infocom de qualquer item (cria com itemtype e items_id quando infocomId é null). */
+    public int gravarInfocom(String itemtype, int itemId, Integer infocomId, Map<String, Object> campos) {
         Map<String, Object> input = new LinkedHashMap<>(campos);
+        infocoms = null;
         if (infocomId == null) {
-            input.put("itemtype", "Computer");
-            input.put("items_id", computadorId);
+            input.put("itemtype", itemtype);
+            input.put("items_id", itemId);
             JsonNode resposta = escrever(HttpMethod.POST, URI_INFOCOMS, Map.of("input", input), "criar a infocom");
             return idCriado(resposta, "criar a infocom");
         }
@@ -283,6 +456,7 @@ public class GlpiClient {
         inventarios.remove(id);
         fichas.remove(id);
         lista = null;
+        infocoms = null;
     }
 
     @PreDestroy
@@ -324,13 +498,71 @@ public class GlpiClient {
         }
     }
 
-    private JsonNode vazioSeRecusar(String uri, String oQue) {
+    private JsonNode vazioSeRecusar(String uri, String oQue, Object... variaveis) {
         try {
-            return get(uri);
+            return get(uri, variaveis);
         } catch (HttpClientErrorException e) {
             log.warn("GLPI recusou {} ({}); seguindo sem esse dado", oQue, e.getStatusCode());
             return JSON.createArrayNode();
         }
+    }
+
+    private JsonNode lerLigacoes() {
+        String nome = ligacao;
+        List<String> tentativas = nome != null ? List.of(nome) : LIGACOES;
+        HttpClientErrorException ultimo = null;
+        for (String t : tentativas) {
+            try {
+                JsonNode lidas = get(URI_LISTA_SIMPLES, t);
+                ligacao = t;
+                return normalizarLigacoes(lidas, t);
+            } catch (HttpClientErrorException e) {
+                log.warn("GLPI recusou a lista de ligações {} ({})", t, e.getStatusCode());
+                ultimo = e;
+            }
+        }
+        log.warn("Nenhuma lista de ligações respondeu; periféricos ficam sem computador");
+        return JSON.createArrayNode();
+    }
+
+    private String nomeDaLigacao() {
+        if (ligacao == null) {
+            try {
+                ligacoes();
+            } catch (RuntimeException e) {
+                // sem a leitura, tenta gravar no nome do GLPI 11
+            }
+        }
+        return ligacao != null ? ligacao : LIGACOES.get(0);
+    }
+
+    /** Asset_PeripheralAsset e Computer_Item no mesmo formato. */
+    static JsonNode normalizarLigacoes(JsonNode lidas, String nome) {
+        tools.jackson.databind.node.ArrayNode saida = JSON.createArrayNode();
+        if (lidas == null || !lidas.isArray()) {
+            return saida;
+        }
+        boolean glpi10 = nome.equals("Computer_Item");
+        for (JsonNode l : lidas) {
+            if (!l.isObject() || l.path("is_deleted").asInt(0) == 1) continue;
+            tools.jackson.databind.node.ObjectNode n = saida.addObject();
+            n.put("id", l.path("id").asInt(0));
+            n.put("itemtype_asset", glpi10 ? "Computer" : l.path("itemtype_asset").asString(""));
+            n.put("items_id_asset", l.path(glpi10 ? "computers_id" : "items_id_asset").asInt(0));
+            n.put("itemtype_peripheral", l.path(glpi10 ? "itemtype" : "itemtype_peripheral").asString(""));
+            n.put("items_id_peripheral", l.path(glpi10 ? "items_id" : "items_id_peripheral").asInt(0));
+            n.put("is_dynamic", l.path("is_dynamic").asInt(0));
+        }
+        return saida;
+    }
+
+    private static String rotulo(String itemtype) {
+        return switch (itemtype) {
+            case "Monitor" -> "monitor";
+            case "Peripheral" -> "periférico";
+            case "Printer" -> "impressora";
+            default -> itemtype;
+        };
     }
 
     private <T> DadoGlpi<T> obter(Entrada<T> atual, Supplier<T> busca, Consumer<Entrada<T>> guardar, String oQue) {

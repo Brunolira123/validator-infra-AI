@@ -15,9 +15,12 @@ import java.util.Map;
  * @param semPatrimonio       sem otherserial no GLPI
  * @param discoCheio          com alerta de disco cheio
  * @param semColeta3d         com alerta de sem coleta (app.ti.alertas.sem-coleta-dias, 3)
+ * @param perifericos         periféricos, monitores e impressoras, sem o ruído do agente e sem os baixados; null com o
+ *                            GLPI fora e sem cache
+ * @param valorPerifericos    soma do valor das infocoms desses itens
  */
 public record ResumoTiResponse(boolean fonteDisponivel, Instant atualizadoEm, int total,
                                Map<StatusEquipamento, Integer> porStatus, BigDecimal valorParque, int comMaisDe5Anos,
                                int garantiaVencendo60d, int garantiaVencida, int semPatrimonio, int discoCheio,
-                               int semColeta3d) {
+                               int semColeta3d, Integer perifericos, BigDecimal valorPerifericos) {
 }

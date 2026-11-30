@@ -153,6 +153,32 @@ class RegrasAlertaTest {
         void desligavel() {
             RegrasAlerta semEsse = new RegrasAlerta(new RegrasAlerta.Limites(90, 3, 60, false, List.of()));
             assertThat(semEsse.avaliar(comPatrimonio(null), AGORA)).isEmpty();
+            assertThat(semEsse.semPatrimonio("Monitor", null)).isEmpty();
+            assertThat(semEsse.semPatrimonioAlemDeComputador()).isFalse();
+        }
+
+        @Test
+        void porPadraoSoComputadorEMonitor() {
+            RegrasAlerta padrao = new RegrasAlerta(new RegrasAlerta.Limites(90, 3, 60, true, List.of()));
+
+            assertThat(padrao.semPatrimonio("Monitor", null)).get()
+                    .extracting(AlertaTi::tipo).isEqualTo(TipoAlerta.SEM_PATRIMONIO);
+            assertThat(padrao.semPatrimonio("Monitor", "000150")).isEmpty();
+            // em periférico e impressora o patrimônio é opcional
+            assertThat(padrao.semPatrimonio("Peripheral", null)).isEmpty();
+            assertThat(padrao.semPatrimonio("Printer", null)).isEmpty();
+            assertThat(padrao.semPatrimonioAlemDeComputador()).isTrue();
+        }
+
+        @Test
+        void tiposConfiguraveis() {
+            RegrasAlerta soPerifericos = new RegrasAlerta(new RegrasAlerta.Limites(90, 3, 60, true, List.of(),
+                    java.util.Set.of("Peripheral", " ")));
+
+            assertThat(soPerifericos.semPatrimonio("Peripheral", null)).isPresent();
+            assertThat(soPerifericos.semPatrimonio("Monitor", null)).isEmpty();
+            // e o computador deixa de ter o alerta
+            assertThat(soPerifericos.avaliar(comPatrimonio(null), AGORA)).isEmpty();
         }
     }
 

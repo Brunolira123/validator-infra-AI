@@ -1,0 +1,46 @@
+[
+ {
+  "id": 7,
+  "itemtype": "Computer",
+  "items_id": 1,
+  "value": "5890.0000",
+  "buy_date": "2023-03-15",
+  "bill": "18.442",
+  "warranty_date": "2023-03-15",
+  "warranty_duration": 36,
+  "suppliers_id": 3
+ },
+ {
+  "id": 8,
+  "itemtype": "Peripheral",
+  "items_id": 5,
+  "value": "89.9000",
+  "buy_date": "2025-01-10",
+  "bill": "NF 2211",
+  "warranty_date": null,
+  "warranty_duration": 0,
+  "suppliers_id": 4
+ },
+ {
+  "id": 9,
+  "itemtype": "Monitor",
+  "items_id": 4,
+  "value": "799.0000",
+  "buy_date": "2024-06-01",
+  "bill": null,
+  "warranty_date": "2024-06-01",
+  "warranty_duration": 12,
+  "suppliers_id": 0
+ },
+ {
+  "id": 10,
+  "itemtype": "Peripheral",
+  "items_id": 7,
+  "value": "650.0000",
+  "buy_date": "2019-02-01",
+  "bill": null,
+  "warranty_date": null,
+  "warranty_duration": 0,
+  "suppliers_id": 0
+ }
+]

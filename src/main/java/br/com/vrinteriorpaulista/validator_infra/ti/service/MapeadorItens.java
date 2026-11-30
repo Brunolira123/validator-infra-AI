@@ -1,0 +1,107 @@
+package br.com.vrinteriorpaulista.validator_infra.ti.service;
+
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse.Aquisicao;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.PerifericoDto.OrigemCadastro;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.PerifericoDto.OrigemTipo;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.TipoItem;
+import tools.jackson.databind.JsonNode;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Itens do GLPI (Computer, Monitor, Peripheral, Printer) como vêm nas listas em lote ou em _connections, com
+ * expand_dropdowns; infocoms e ligações em lote. Classe pura.
+ */
+final class MapeadorItens {
+
+    private MapeadorItens() {
+    }
+
+    /** O que o portal usa de qualquer bem do GLPI. */
+    record ItemGlpi(TipoItem tipoItem, int id, String nome, String tipo, OrigemTipo tipoOrigem, String fabricante,
+                    String modelo, String serie, String patrimonio, String estado, OrigemCadastro origem, boolean oculto,
+                    boolean celularUsb) {
+
+        String chave() {
+            return MapeadorItens.chave(tipoItem.itemtype(), id);
+        }
+    }
+
+    record Ligacao(int id, int computadorId, boolean dinamica) {}
+
+    static String chave(String itemtype, int id) {
+        return itemtype + "#" + id;
+    }
+
+    static ItemGlpi item(TipoItem t, JsonNode n, ClassificadorPeriferico classificador) {
+        String nome = MapeadorGlpi.texto(n, "name");
+        boolean agente = n.path("is_dynamic").asInt(0) == 1;
+        String tipo;
+        OrigemTipo origemTipo = OrigemTipo.GLPI;
+        switch (t) {
+            case COMPUTADOR -> tipo = MapeadorGlpi.texto(n, "computertypes_id");
+            case MONITOR -> tipo = "Monitor";
+            case IMPRESSORA -> tipo = "Impressora";
+            default -> {
+                tipo = textoDeDropdown(n, "peripheraltypes_id");
+                if (tipo == null) {
+                    tipo = ClassificadorPeriferico.tipoPorNome(nome);
+                    origemTipo = OrigemTipo.NOME;
+                }
+            }
+        }
+        boolean oculto = t == TipoItem.PERIFERICO && classificador.oculto(nome, agente);
+        return new ItemGlpi(t, n.path("id").asInt(0), nome, tipo, origemTipo, textoDeDropdown(n, "manufacturers_id"),
+                textoDeDropdown(n, t.campoModelo()), MapeadorGlpi.texto(n, "serial"), MapeadorGlpi.texto(n, "otherserial"),
+                textoDeDropdown(n, "states_id"), agente ? OrigemCadastro.AGENTE : OrigemCadastro.MANUAL, oculto,
+                t == TipoItem.PERIFERICO && ClassificadorPeriferico.celularUsb(nome, agente));
+    }
+
+    /** Lista em lote: sem templates e sem os da lixeira. */
+    static List<ItemGlpi> itens(TipoItem t, JsonNode lote, ClassificadorPeriferico classificador) {
+        return MapeadorGlpi.itens(lote).stream()
+                .filter(n -> n.isObject() && n.path("is_template").asInt(0) != 1 && n.path("is_deleted").asInt(0) != 1)
+                .map(n -> item(t, n, classificador))
+                .filter(i -> i.id() > 0)
+                .toList();
+    }
+
+    /** Infocoms em lote por chave itemtype#id, com o fornecedor (que vem como id) trocado pelo nome. */
+    static Map<String, Aquisicao> aquisicoes(JsonNode lote, Map<Integer, String> fornecedores) {
+        Map<String, Aquisicao> porItem = new HashMap<>();
+        for (JsonNode inf : MapeadorGlpi.itens(lote)) {
+            String itemtype = MapeadorGlpi.texto(inf, "itemtype");
+            int id = inf.path("items_id").asInt(0);
+            if (itemtype == null || id <= 0) continue;
+            Aquisicao a = MapeadorGlpi.aquisicao(inf);
+            Integer fornecedor = MapeadorGlpi.inteiro(inf, "suppliers_id");
+            String nomeFornecedor = fornecedor != null && fornecedor > 0
+                    ? fornecedores.getOrDefault(fornecedor, "#" + fornecedor) : null;
+            porItem.put(chave(itemtype, id), new Aquisicao(a.dataCompra(), nomeFornecedor, a.notaFiscal(), a.valor(),
+                    a.garantiaInicio(), a.garantiaMeses(), a.garantiaVitalicia(), a.garantiaAte()));
+        }
+        return porItem;
+    }
+
+    /** Ligação de cada periférico/monitor/impressora ao seu computador, por chave itemtype#id. */
+    static Map<String, Ligacao> ligacoes(JsonNode normalizadas) {
+        Map<String, Ligacao> porItem = new HashMap<>();
+        for (JsonNode l : MapeadorGlpi.itens(normalizadas)) {
+            if (!"Computer".equals(l.path("itemtype_asset").asString(""))) continue;
+            int computador = l.path("items_id_asset").asInt(0);
+            int item = l.path("items_id_peripheral").asInt(0);
+            if (computador <= 0 || item <= 0) continue;
+            porItem.putIfAbsent(chave(l.path("itemtype_peripheral").asString(""), item),
+                    new Ligacao(l.path("id").asInt(0), computador, l.path("is_dynamic").asInt(0) == 1));
+        }
+        return porItem;
+    }
+
+    /** Com expand_dropdowns o dropdown vem como texto; sem ele (0 ou id), não há nome para mostrar. */
+    private static String textoDeDropdown(JsonNode n, String campo) {
+        JsonNode v = n.get(campo);
+        return v != null && v.isString() ? MapeadorGlpi.texto(n, campo) : null;
+    }
+}

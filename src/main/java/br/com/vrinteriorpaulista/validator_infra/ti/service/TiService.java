@@ -80,11 +80,12 @@ public class TiService {
     private final MesaRepository mesas;
     private final SalaRepository salas;
     private final AlteracaoRepository alteracoes;
+    private final ParqueService parque;
     private final int garantiaDias;
     private final Clock clock;
 
     public TiService(GlpiClient glpi, MapeadorGlpi mapeador, RegrasAlerta regras, ResponsavelRepository responsaveis,
-                     MesaRepository mesas, SalaRepository salas, AlteracaoRepository alteracoes,
+                     MesaRepository mesas, SalaRepository salas, AlteracaoRepository alteracoes, ParqueService parque,
                      @Value("${app.ti.alertas.garantia-dias:60}") int garantiaDias,
                      @Value("${app.ti.fuso:America/Sao_Paulo}") String fuso) {
         this.glpi = glpi;
@@ -94,6 +95,7 @@ public class TiService {
         this.mesas = mesas;
         this.salas = salas;
         this.alteracoes = alteracoes;
+        this.parque = parque;
         this.garantiaDias = garantiaDias;
         this.clock = Clock.system(ZoneId.of(fuso));
     }
@@ -114,10 +116,13 @@ public class TiService {
 
         List<Software> todos = e.softwares();
         List<Software> visiveis = incluirSistema ? todos : todos.stream().filter(s -> !mapeador.oculto(s)).toList();
+        ParqueService.DoComputador perifericos = parque.doComputador(e.id(), e.nome(),
+                dado.dados().computador().path("_connections"), avaliado.responsavel(), avaliado.sala());
         return new FichaEquipamentoResponse(dado.fonteDisponivel() && firmwares.fonteDisponivel(), dado.atualizadoEm(),
                 avaliado.resumo(hoje()), estadoId(e.estado()), e.hardware(), e.discos(), e.sistemaOperacional(),
                 e.antivirus(), e.rede(), e.aquisicao(), visiveis, todos.size() - visiveis.size(),
-                contagemPorGrupo(visiveis), historico(e, avaliado.responsavel()));
+                contagemPorGrupo(visiveis), historico(e, avaliado.responsavel()), perifericos.visiveis(),
+                perifericos.ocultos());
     }
 
     public AlertasResponse alertas() {
@@ -126,7 +131,22 @@ public class TiService {
         for (Avaliado a : carga.itens()) {
             for (AlertaTi alerta : a.alertas()) {
                 porTipo.computeIfAbsent(alerta.tipo(), t -> new ArrayList<>()).add(new AlertasResponse.Ocorrencia(
-                        a.equipamento().id(), a.equipamento().nome(), a.equipamento().usuario(), alerta.nivel(), alerta.mensagem()));
+                        a.equipamento().id(), a.equipamento().nome(), a.equipamento().usuario(), alerta.nivel(),
+                        alerta.mensagem(), "Computer"));
+            }
+        }
+        // Monitores (e o que mais estiver em app.ti.alertas.sem-patrimonio-tipos): só o alerta de sem patrimônio
+        boolean fonte = carga.fonteDisponivel();
+        if (regras.semPatrimonioAlemDeComputador()) {
+            try {
+                for (ParqueService.Bem b : parque.bensSemComputador()) {
+                    regras.semPatrimonio(b.item().tipoItem().itemtype(), b.item().patrimonio()).ifPresent(alerta ->
+                            porTipo.computeIfAbsent(alerta.tipo(), t -> new ArrayList<>()).add(new AlertasResponse.Ocorrencia(
+                                    b.item().id(), b.item().nome(), null, alerta.nivel(), alerta.mensagem(),
+                                    b.item().tipoItem().itemtype())));
+                }
+            } catch (ServicoIndisponivelException ex) {
+                fonte = false;
             }
         }
         List<AlertasResponse.Grupo> grupos = porTipo.entrySet().stream()
@@ -137,7 +157,7 @@ public class TiService {
                 .sorted(Comparator.comparing(AlertasResponse.Grupo::nivel).reversed()
                         .thenComparing(AlertasResponse.Grupo::tipo))
                 .toList();
-        return new AlertasResponse(carga.fonteDisponivel(), carga.atualizadoEm(), grupos);
+        return new AlertasResponse(fonte, carga.atualizadoEm(), grupos);
     }
 
     public BuscaSoftwaresResponse buscarSoftwares(String busca, boolean incluirSistema) {
@@ -231,8 +251,18 @@ public class TiService {
             if (a.alertas().stream().anyMatch(x -> x.tipo() == TipoAlerta.DISCO_CHEIO)) discoCheio++;
             if (a.alertas().stream().anyMatch(x -> x.tipo() == TipoAlerta.SEM_COLETA)) semColeta++;
         }
-        return new ResumoTiResponse(carga.fonteDisponivel(), carga.atualizadoEm(), carga.itens().size(), porStatus,
-                valor, velhos, vencendo, vencida, semPatrimonio, discoCheio, semColeta);
+        Integer perifericos = null;
+        BigDecimal valorPerifericos = null;
+        boolean fonte = carga.fonteDisponivel();
+        try {
+            ParqueService.TotalPerifericos t = parque.totalPerifericos();
+            perifericos = t.quantidade();
+            valorPerifericos = t.valor();
+        } catch (ServicoIndisponivelException ex) {
+            fonte = false;
+        }
+        return new ResumoTiResponse(fonte, carga.atualizadoEm(), carga.itens().size(), porStatus,
+                valor, velhos, vencendo, vencida, semPatrimonio, discoCheio, semColeta, perifericos, valorPerifericos);
     }
 
     // ---- Carga ----
@@ -296,7 +326,8 @@ public class TiService {
 
     private Portal portal() {
         return new Portal(
-                responsaveis.findAll().stream().collect(Collectors.toMap(Responsavel::getGlpiId, Function.identity())),
+                responsaveis.findAll().stream().filter(r -> "Computer".equals(r.getItemtype()))
+                        .collect(Collectors.toMap(Responsavel::getGlpiId, Function.identity())),
                 mesas.findAll().stream().collect(Collectors.toMap(Mesa::getGlpiId, Function.identity())),
                 salas.findAll());
     }

@@ -36,15 +36,26 @@ public class RegrasAlerta {
      * @param garantiaDias       garantia vencendo em até tantos dias vira ATENCAO (vencida também)
      * @param semPatrimonio      false desliga o alerta de equipamento sem patrimônio
      * @param softwaresProibidos trechos de nome (sem maiúsculas) que viram ATENCAO quando instalados
+     * @param semPatrimonioTipos itemtypes com alerta de sem patrimônio (app.ti.alertas.sem-patrimonio-tipos);
+     *                           em periférico o patrimônio é opcional
      */
     public record Limites(int discoPct, int semColetaDias, int garantiaDias, boolean semPatrimonio,
-                          List<String> softwaresProibidos) {
+                          List<String> softwaresProibidos, Set<String> semPatrimonioTipos) {
+
+        public static final Set<String> TIPOS_PADRAO = Set.of("Computer", "Monitor");
 
         public Limites {
             softwaresProibidos = softwaresProibidos.stream()
                     .map(String::trim).filter(s -> !s.isEmpty())
                     .map(s -> s.toLowerCase(Locale.ROOT))
                     .toList();
+            semPatrimonioTipos = semPatrimonioTipos.stream().map(String::trim).filter(s -> !s.isEmpty())
+                    .collect(Collectors.toUnmodifiableSet());
+        }
+
+        /** Com os tipos padrão (Computer e Monitor). */
+        public Limites(int discoPct, int semColetaDias, int garantiaDias, boolean semPatrimonio, List<String> softwaresProibidos) {
+            this(discoPct, semColetaDias, garantiaDias, semPatrimonio, softwaresProibidos, TIPOS_PADRAO);
         }
     }
 
@@ -53,7 +64,13 @@ public class RegrasAlerta {
      * que dependem deles não disparam.
      */
     public record Dados(LocalDateTime ultimaColeta, List<Volume> volumes, LocalDate garantiaAte, String patrimonio,
-                        List<Software> softwares) {
+                        List<Software> softwares, String itemtype) {
+
+        /** Dados de um computador. */
+        public Dados(LocalDateTime ultimaColeta, List<Volume> volumes, LocalDate garantiaAte, String patrimonio,
+                     List<Software> softwares) {
+            this(ultimaColeta, volumes, garantiaAte, patrimonio, softwares, "Computer");
+        }
 
         public static Dados de(EquipamentoGlpi e) {
             boolean comFicha = e.softwares() != null;
@@ -77,6 +94,18 @@ public class RegrasAlerta {
         softwareProibido(d, alertas);
         alertas.sort(Comparator.comparing(AlertaTi::nivel).reversed());
         return List.copyOf(alertas);
+    }
+
+    /** Alerta de sem patrimônio de um item que não é computador (ex.: monitor); vazio se o tipo não estiver na lista. */
+    public java.util.Optional<AlertaTi> semPatrimonio(String itemtype, String patrimonio) {
+        List<AlertaTi> alertas = new ArrayList<>();
+        semPatrimonio(new Dados(null, null, null, patrimonio, null, itemtype), alertas);
+        return alertas.stream().findFirst();
+    }
+
+    /** Algum tipo além de Computer tem o alerta de sem patrimônio? */
+    public boolean semPatrimonioAlemDeComputador() {
+        return limites.semPatrimonio() && limites.semPatrimonioTipos().stream().anyMatch(t -> !t.equals("Computer"));
     }
 
     /** O pior nível entre os alertas; OK sem alertas. */
@@ -124,7 +153,8 @@ public class RegrasAlerta {
     }
 
     private void semPatrimonio(Dados d, List<AlertaTi> alertas) {
-        if (limites.semPatrimonio() && (d.patrimonio() == null || d.patrimonio().isBlank())) {
+        if (limites.semPatrimonio() && limites.semPatrimonioTipos().contains(d.itemtype())
+                && (d.patrimonio() == null || d.patrimonio().isBlank())) {
             alertas.add(new AlertaTi(TipoAlerta.SEM_PATRIMONIO, StatusEquipamento.ATENCAO, "Sem patrimônio cadastrado"));
         }
     }

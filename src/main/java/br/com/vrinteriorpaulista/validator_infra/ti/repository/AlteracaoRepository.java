@@ -7,5 +7,10 @@ import java.util.List;
 
 public interface AlteracaoRepository extends JpaRepository<Alteracao, Long> {
 
-    List<Alteracao> findByGlpiIdOrderByEmDescIdDesc(Integer glpiId);
+    List<Alteracao> findByItemtypeAndGlpiIdOrderByEmDescIdDesc(String itemtype, Integer glpiId);
+
+    /** Alterações de um computador. */
+    default List<Alteracao> findByGlpiIdOrderByEmDescIdDesc(Integer glpiId) {
+        return findByItemtypeAndGlpiIdOrderByEmDescIdDesc("Computer", glpiId);
+    }
 }

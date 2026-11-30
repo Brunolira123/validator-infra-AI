@@ -19,6 +19,9 @@ import java.util.Map;
  *                         só grupos com algum software
  * @param historico        até 20 eventos, do mais novo para o mais antigo: histórico do GLPI e alterações feitas
  *                         pelo portal numa linha do tempo só
+ * @param perifericos      periféricos, monitores e impressoras ligados ao computador (_connections), sem o ruído do
+ *                         agente; monitores com tipo "Monitor"
+ * @param perifericosOcultos ruído do agente ligado a este computador (leitor de cartão, hub USB...)
  */
 @JsonPropertyOrder({"fonteDisponivel", "atualizadoEm"})
 public record FichaEquipamentoResponse(
@@ -35,7 +38,9 @@ public record FichaEquipamentoResponse(
         List<Software> softwares,
         int softwaresOcultos,
         Map<String, Integer> contagemPorGrupo,
-        List<EventoHistorico> historico
+        List<EventoHistorico> historico,
+        List<PerifericoDto> perifericos,
+        int perifericosOcultos
 ) {
 
     /**

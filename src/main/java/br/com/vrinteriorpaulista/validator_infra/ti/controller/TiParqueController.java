@@ -1,0 +1,139 @@
+package br.com.vrinteriorpaulista.validator_infra.ti.controller;
+
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.AlteracaoDto;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.ItemCadastroGlpi;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.ListaPerifericosResponse;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.PatrimonioResponse;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.PerifericoDto;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.TipoItem;
+import br.com.vrinteriorpaulista.validator_infra.ti.service.ParqueService;
+import br.com.vrinteriorpaulista.validator_infra.ti.service.PatrimonioService;
+import br.com.vrinteriorpaulista.validator_infra.ti.service.PerifericoService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
+/**
+ * TI Interna 1.12: periféricos, monitores e impressoras do GLPI e a tela Patrimônio com todos os bens. Mesmos
+ * perfis do TiController (ADMIN e DIRETORIA).
+ */
+@RestController
+@RequestMapping("/api/ti")
+@PreAuthorize("hasRole('ADMIN')")
+@Tag(name = "TI Interna", description = "Inventário e patrimônio dos PCs da empresa (GLPI), mapa das mesas e salas")
+public class TiParqueController {
+
+    private final ParqueService parque;
+    private final PerifericoService perifericos;
+    private final PatrimonioService patrimonio;
+
+    public TiParqueController(ParqueService parque, PerifericoService perifericos, PatrimonioService patrimonio) {
+        this.parque = parque;
+        this.perifericos = perifericos;
+        this.patrimonio = patrimonio;
+    }
+
+    // ---- Periféricos ----
+
+    @Operation(summary = "Periféricos, monitores e impressoras do GLPI",
+            description = "tipo: Mouse, Monitor, periferico, impressora... semDono=true só os sem responsável (nem o do "
+                    + "computador). O ruído do agente (app.ti.perifericos-ignorar) fica de fora e é contado em ocultos.")
+    @GetMapping("/perifericos")
+    public ListaPerifericosResponse perifericos(@RequestParam(required = false) String tipo,
+                                                @RequestParam(required = false) Boolean semDono,
+                                                @RequestParam(defaultValue = "false") boolean incluirOcultos) {
+        return parque.perifericos(tipo, semDono, incluirOcultos);
+    }
+
+    @GetMapping("/perifericos/{id}")
+    public PerifericoDto periferico(@PathVariable int id, @RequestParam(defaultValue = "Peripheral") String itemtype) {
+        return parque.periferico(TipoItem.doItemtype(itemtype), id);
+    }
+
+    @Operation(summary = "Cadastra um periférico (ou monitor, com tipo Monitor) no GLPI",
+            description = "Cria o tipo, o fabricante e o modelo se não existirem, liga ao computador (computadorId) e grava "
+                    + "patrimônio, responsável e aquisição como no editor de patrimônio.")
+    @PostMapping("/perifericos")
+    @ResponseStatus(HttpStatus.CREATED)
+    public PerifericoDto criar(@RequestBody JsonNode corpo) {
+        return perifericos.criar(corpo);
+    }
+
+    @Operation(summary = "Edita cadastro e patrimônio de um periférico, monitor ou impressora (parcial)")
+    @PutMapping("/perifericos/{id}")
+    public PerifericoDto atualizar(@PathVariable int id, @RequestParam(defaultValue = "Peripheral") String itemtype,
+                                   @RequestBody JsonNode corpo) {
+        return perifericos.atualizar(TipoItem.doItemtype(itemtype), id, corpo);
+    }
+
+    @Operation(summary = "Troca o computador do periférico, ou desvincula com computadorId null",
+            description = "Desvincular apaga só a ligação no GLPI; o periférico continua lá.")
+    @PutMapping("/perifericos/{id}/vinculo")
+    public PerifericoDto vincular(@PathVariable int id, @RequestParam(defaultValue = "Peripheral") String itemtype,
+                                  @RequestBody JsonNode corpo) {
+        return perifericos.vincular(TipoItem.doItemtype(itemtype), id, corpo);
+    }
+
+    @Operation(summary = "Tipos de periférico do GLPI (PeripheralType)")
+    @GetMapping("/tipos-periferico")
+    public List<ItemCadastroGlpi> tiposPeriferico() {
+        return parque.tiposPeriferico();
+    }
+
+    // ---- Patrimônio ----
+
+    @Operation(summary = "Todos os bens, sem o ruído do agente e sem os baixados, com totais",
+            description = "tipo: computador, monitor, periferico, impressora ou o tipo do bem (Notebook, Mouse). sala: id "
+                    + "ou nome. responsavel: parte do nome. semPatrimonio=true/false.")
+    @GetMapping("/patrimonio")
+    public PatrimonioResponse patrimonio(@RequestParam(required = false) String tipo,
+                                         @RequestParam(required = false) String sala,
+                                         @RequestParam(required = false) String responsavel,
+                                         @RequestParam(required = false) Boolean semPatrimonio) {
+        return parque.patrimonio(new ParqueService.Filtro(tipo, sala, responsavel, semPatrimonio));
+    }
+
+    @Operation(summary = "A lista do Patrimônio em CSV para o Excel (UTF-8 com BOM, separador ;)")
+    @GetMapping(value = "/patrimonio.csv", produces = "text/csv")
+    public ResponseEntity<byte[]> patrimonioCsv(@RequestParam(required = false) String tipo,
+                                                @RequestParam(required = false) String sala,
+                                                @RequestParam(required = false) String responsavel,
+                                                @RequestParam(required = false) Boolean semPatrimonio) {
+        String csv = parque.csv(new ParqueService.Filtro(tipo, sala, responsavel, semPatrimonio));
+        return ResponseEntity.ok()
+                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"patrimonio.csv\"")
+                .body(csv.getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Operation(summary = "Edita o patrimônio de qualquer bem (grava no GLPI) e o responsável (no portal)",
+            description = "tipo: computador, monitor, periferico ou impressora. Mesmo corpo da 1.11; responde com a "
+                    + "linha do item na tela Patrimônio.")
+    @PutMapping("/itens/{tipo}/{id}/patrimonio")
+    public PatrimonioResponse.Item salvarPatrimonio(@PathVariable String tipo, @PathVariable int id,
+                                                    @RequestBody JsonNode corpo) {
+        return patrimonio.salvar(TipoItem.doSlug(tipo), id, corpo);
+    }
+
+    @GetMapping("/itens/{tipo}/{id}/alteracoes")
+    public List<AlteracaoDto> alteracoes(@PathVariable String tipo, @PathVariable int id) {
+        return patrimonio.alteracoes(TipoItem.doSlug(tipo), id);
+    }
+}

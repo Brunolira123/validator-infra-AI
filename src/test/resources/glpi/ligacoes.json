@@ -1,0 +1,92 @@
+[
+ {
+  "id": 1,
+  "itemtype_asset": "Computer",
+  "items_id_asset": 1,
+  "itemtype_peripheral": "Peripheral",
+  "items_id_peripheral": 1,
+  "is_deleted": 0,
+  "is_dynamic": 1,
+  "links": [
+   {
+    "rel": "Computer",
+    "href": "http://localhost/api.php/v1/Computer/1"
+   }
+  ]
+ },
+ {
+  "id": 2,
+  "itemtype_asset": "Computer",
+  "items_id_asset": 1,
+  "itemtype_peripheral": "Peripheral",
+  "items_id_peripheral": 2,
+  "is_deleted": 0,
+  "is_dynamic": 1,
+  "links": [
+   {
+    "rel": "Computer",
+    "href": "http://localhost/api.php/v1/Computer/1"
+   }
+  ]
+ },
+ {
+  "id": 3,
+  "itemtype_asset": "Computer",
+  "items_id_asset": 1,
+  "itemtype_peripheral": "Peripheral",
+  "items_id_peripheral": 4,
+  "is_deleted": 0,
+  "is_dynamic": 1,
+  "links": [
+   {
+    "rel": "Computer",
+    "href": "http://localhost/api.php/v1/Computer/1"
+   }
+  ]
+ },
+ {
+  "id": 4,
+  "itemtype_asset": "Computer",
+  "items_id_asset": 1,
+  "itemtype_peripheral": "Peripheral",
+  "items_id_peripheral": 6,
+  "is_deleted": 0,
+  "is_dynamic": 1,
+  "links": [
+   {
+    "rel": "Computer",
+    "href": "http://localhost/api.php/v1/Computer/1"
+   }
+  ]
+ },
+ {
+  "id": 5,
+  "itemtype_asset": "Computer",
+  "items_id_asset": 1,
+  "itemtype_peripheral": "Monitor",
+  "items_id_peripheral": 3,
+  "is_deleted": 0,
+  "is_dynamic": 1,
+  "links": [
+   {
+    "rel": "Computer",
+    "href": "http://localhost/api.php/v1/Computer/1"
+   }
+  ]
+ },
+ {
+  "id": 6,
+  "itemtype_asset": "Computer",
+  "items_id_asset": 1,
+  "itemtype_peripheral": "Peripheral",
+  "items_id_peripheral": 5,
+  "is_deleted": 0,
+  "is_dynamic": 0,
+  "links": [
+   {
+    "rel": "Computer",
+    "href": "http://localhost/api.php/v1/Computer/1"
+   }
+  ]
+ }
+]

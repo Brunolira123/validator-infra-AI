@@ -1,0 +1,18 @@
+[
+ {
+  "id": 1,
+  "entities_id": "Root entity",
+  "name": "HP LaserJet M428",
+  "serial": "IMP-TESTE-001",
+  "otherserial": "000099",
+  "printertypes_id": 0,
+  "printermodels_id": "LaserJet Pro M428fdw",
+  "manufacturers_id": "HP Inc.",
+  "states_id": "Em uso",
+  "is_dynamic": 0,
+  "is_deleted": 0,
+  "is_template": 0,
+  "contact": null,
+  "links": []
+ }
+]
