@@ -115,15 +115,15 @@ public class ParqueService {
     /** Periféricos ligados ao computador, de _connections da ficha. */
     record DoComputador(List<PerifericoDto> visiveis, int ocultos) {}
 
-    DoComputador doComputador(int computadorId, String computadorNome, JsonNode conexoes, Responsavel responsavelPc,
-                              SalaResumo sala) {
+    DoComputador doComputador(int computadorId, String computadorNome, String computadorTipo, JsonNode conexoes,
+                              Responsavel responsavelPc, SalaResumo sala) {
         Map<String, Aquisicao> aquisicoes = aquisicoesOuVazio();
         List<PerifericoDto> visiveis = new ArrayList<>();
         int ocultos = 0;
         for (TipoItem t : List.of(TipoItem.MONITOR, TipoItem.PERIFERICO, TipoItem.IMPRESSORA)) {
             for (JsonNode n : MapeadorGlpi.itens(conexoes == null ? null : conexoes.path(t.itemtype()))) {
                 if (!n.isObject() || n.path("is_deleted").asInt(0) == 1) continue;
-                ItemGlpi item = MapeadorItens.item(t, n, classificador);
+                ItemGlpi item = telaDoNotebook(MapeadorItens.item(t, n, classificador), computadorTipo);
                 if (item.oculto()) {
                     ocultos++;
                     continue;
@@ -154,11 +154,7 @@ public class ParqueService {
 
     public PatrimonioResponse patrimonio(Filtro filtro) {
         Parque p = carregar();
-        List<PatrimonioResponse.Item> itens = p.bens().stream()
-                .filter(b -> !b.item().oculto() && !b.baixado() && !b.item().celularUsb())
-                .filter(b -> casa(b, filtro))
-                .sorted(Comparator.comparingInt((Bem b) -> ORDEM.indexOf(b.item().tipoItem()))
-                        .thenComparing(b -> b.item().nome() == null ? "" : b.item().nome(), String.CASE_INSENSITIVE_ORDER))
+        List<PatrimonioResponse.Item> itens = bensDoPatrimonio(p, filtro).stream()
                 .map(ParqueService::itemPatrimonio)
                 .toList();
         Map<String, PatrimonioResponse.Total> porTipo = new LinkedHashMap<>();
@@ -170,6 +166,31 @@ public class ParqueService {
         }
         return new PatrimonioResponse(p.fonteDisponivel(), p.atualizadoEm(),
                 new PatrimonioResponse.Totais(itens.size(), soma(itens), porTipo), itens);
+    }
+
+    /** Os bens da tela Patrimônio (sem ruído, tela do notebook, baixados e celular em MTP), por tipo e nome. */
+    List<Bem> bensDoPatrimonio(Parque p, Filtro filtro) {
+        return p.bens().stream()
+                .filter(ParqueService::ehBem)
+                .filter(b -> casa(b, filtro))
+                .sorted(POR_TIPO_E_NOME)
+                .toList();
+    }
+
+    /** Periféricos, monitores e impressoras ligados ao computador, sem os ocultos e os baixados (termo). */
+    List<Bem> ligadosAo(Parque p, int computadorId) {
+        return p.bens().stream()
+                .filter(b -> b.computador() != null && b.computador().id() == computadorId)
+                .filter(ParqueService::ehBem)
+                .sorted(POR_TIPO_E_NOME)
+                .toList();
+    }
+
+    private static final Comparator<Bem> POR_TIPO_E_NOME = Comparator.comparingInt((Bem b) -> ORDEM.indexOf(b.item().tipoItem()))
+            .thenComparing(b -> b.item().nome() == null ? "" : b.item().nome(), String.CASE_INSENSITIVE_ORDER);
+
+    private static boolean ehBem(Bem b) {
+        return !b.item().oculto() && !b.baixado() && !b.item().celularUsb();
     }
 
     public PatrimonioResponse.Item itemPatrimonio(TipoItem tipo, int id) {
@@ -243,7 +264,8 @@ public class ParqueService {
         itens.stream().filter(i -> i.tipoItem() == TipoItem.COMPUTADOR).forEach(i -> pcs.put(i.id(), i));
 
         List<Bem> bens = new ArrayList<>();
-        for (ItemGlpi i : itens) {
+        for (ItemGlpi lido : itens) {
+            ItemGlpi i = lido;
             Responsavel proprio = donos.get(new ResponsavelId(i.tipoItem().itemtype(), i.id()));
             if (i.tipoItem() == TipoItem.COMPUTADOR) {
                 bens.add(new Bem(i, null, proprio, false, SalaService.localizar(todasSalas, mesaDoPc.get(i.id())),
@@ -252,6 +274,7 @@ public class ParqueService {
             }
             Ligacao l = ligadoA.get(i.chave());
             ItemGlpi pc = l != null ? pcs.get(l.computadorId()) : null;
+            i = telaDoNotebook(i, pc != null ? pc.tipo() : null);
             ComputadorRef ref = l == null ? null : new ComputadorRef(l.computadorId(), pc != null ? pc.nome() : null);
             Responsavel doPc = pc != null ? donos.get(ResponsavelId.computador(pc.id())) : null;
             SalaResumo sala = pc != null ? SalaService.localizar(todasSalas, mesaDoPc.get(pc.id())) : null;
@@ -291,6 +314,12 @@ public class ParqueService {
         return nomes;
     }
 
+    /** Monitor ligado a um notebook com fabricante de painel e série zerada: oculto como "tela do notebook". */
+    private ItemGlpi telaDoNotebook(ItemGlpi i, String tipoComputador) {
+        return i.tipoItem() == TipoItem.MONITOR && !i.oculto()
+                && classificador.telaDoNotebook(tipoComputador, i.fabricante(), i.serie()) ? i.telaDoNotebook() : i;
+    }
+
     boolean baixado(ItemGlpi i) {
         return i.estado() != null && i.estado().equalsIgnoreCase(estadoBaixado);
     }
@@ -301,7 +330,7 @@ public class ParqueService {
         ItemGlpi i = b.item();
         return new PerifericoDto(i.id(), i.tipoItem().itemtype(), i.tipo(), i.tipoOrigem(), i.nome(), i.fabricante(),
                 i.modelo(), i.serie(), i.patrimonio(), i.estado(), b.computador(), responsavel(b.responsavel()),
-                b.herdado(), b.sala(), i.origem(), b.aquisicao(), i.oculto());
+                b.herdado(), b.sala(), i.origem(), b.aquisicao(), i.oculto(), i.motivoOculto(), i.serieNaoInformada());
     }
 
     private static PatrimonioResponse.Item itemPatrimonio(Bem b) {

@@ -135,6 +135,7 @@ class TiParqueIntegrationTest {
     @EnumSource(value = Perfil.class, names = {"ADMIN", "DIRETORIA"})
     void adminEDiretoriaPassam(Perfil perfil) throws Exception {
         String t = token(usuario(perfil), "senha123");
+        responsavelRepo.save(new Responsavel(1, "Carlos Mendes", null, null, "carla.dias", Instant.now()));
         for (MockHttpServletRequestBuilder req : leituras()) {
             mockMvc.perform(req.header(HttpHeaders.AUTHORIZATION, t)).andExpect(status().isOk());
         }
@@ -593,6 +594,215 @@ class TiParqueIntegrationTest {
                 .andExpect(jsonPath("$.valorPerifericos").value(888.9));
     }
 
+    // ---- Monitores (1.13) ----
+
+    /** A tela BOE do notebook (série 0) e um monitor externo SKG com a série zerada, os dois ligados ao PC 1. */
+    private void comTelaDoNotebookEMonitorSemSerie(String serieDoSkg) {
+        ArrayNode monitores = (ArrayNode) Fixtures.json("monitores.json");
+        ObjectNode tela = (ObjectNode) monitores.get(0).deepCopy();
+        tela.put("id", 9).put("name", "BOE 0x0BCA").put("manufacturers_id", "BOE").put("monitormodels_id", "0x0BCA")
+                .put("serial", "0").put("is_dynamic", 1);
+        ObjectNode skg = (ObjectNode) monitores.get(0).deepCopy();
+        skg.put("id", 10).put("name", "SKG MK241Y").put("manufacturers_id", "SKG").put("monitormodels_id", "MK241Y")
+                .put("serial", serieDoSkg).put("is_dynamic", 1);
+        monitores.add(tela);
+        monitores.add(skg);
+        ArrayNode ligacoes = (ArrayNode) Fixtures.json("ligacoes.json");
+        for (int[] l : new int[][]{{7, 9}, {8, 10}}) {
+            ligacoes.addObject().put("id", l[0]).put("itemtype_asset", "Computer").put("items_id_asset", 1)
+                    .put("itemtype_peripheral", "Monitor").put("items_id_peripheral", l[1]).put("is_dynamic", 1);
+        }
+        when(glpi.itens("Monitor")).thenAnswer(i -> dado(monitores));
+        when(glpi.ligacoes()).thenAnswer(i -> dado(ligacoes(ligacoes)));
+    }
+
+    @Test
+    void telaDoNotebookFicaOcultaENaoContaComoBem() throws Exception {
+        comTelaDoNotebookEMonitorSemSerie("00000000");
+
+        mockMvc.perform(get("/api/ti/perifericos").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$.ocultos").value(5))
+                .andExpect(jsonPath("$.itens[?(@.itemtype == 'Monitor')].nome",
+                        org.hamcrest.Matchers.containsInAnyOrder("DELL P2419H", "LG 24MK430H", "SKG MK241Y")));
+        mockMvc.perform(get("/api/ti/perifericos").param("incluirOcultos", "true").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$.itens[?(@.itemtype == 'Monitor' && @.id == 9)].motivoOculto", contains("tela do notebook")))
+                .andExpect(jsonPath("$.itens[?(@.itemtype == 'Monitor' && @.id == 9)].computador.nome",
+                        contains("NOTE FINANCEIRO 01")))
+                .andExpect(jsonPath("$.itens[?(@.itemtype == 'Peripheral' && @.id == 2)].motivoOculto", contains("ruído do agente")));
+        // não é bem: fora do Patrimônio, dos totais e do resumo
+        mockMvc.perform(get("/api/ti/patrimonio").param("tipo", "monitor").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$.totais.quantidade").value(3))
+                .andExpect(jsonPath("$.itens[*].nome", not(hasItem("BOE 0x0BCA"))));
+        mockMvc.perform(get("/api/ti/resumo").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$.perifericos").value(6));
+        // nem nos alertas (a tela tem série zerada, mas não é monitor sem série)
+        mockMvc.perform(get("/api/ti/alertas").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$.grupos[*].itens[?(@.itemtype == 'Monitor' && @.equipamentoId == 9)]", hasSize(0)));
+    }
+
+    @Test
+    void telaDoNotebookNaFichaVaiParaOsOcultos() throws Exception {
+        ObjectNode conexoes = (ObjectNode) Fixtures.json("conexoes.json");
+        ObjectNode tela = (ObjectNode) conexoes.path("Monitor").get(0).deepCopy();
+        tela.put("id", 9).put("name", "BOE 0x0BCA").put("manufacturers_id", "BOE").put("serial", "0");
+        ((ArrayNode) conexoes.path("Monitor")).add(tela);
+        when(glpi.ficha(1)).thenAnswer(i -> {
+            var ficha = Fixtures.ficha();
+            ((ObjectNode) ficha.computador()).set("_connections", conexoes);
+            return new DadoGlpi<>(ficha, true, LIDO_EM);
+        });
+
+        mockMvc.perform(get("/api/ti/equipamentos/1").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$.perifericosOcultos").value(3))
+                .andExpect(jsonPath("$.perifericos[*].nome", contains("DELL P2419H")));
+    }
+
+    @Test
+    void monitorExternoComSerieZeradaGeraAlertaAteASeriePreenchida() throws Exception {
+        comTelaDoNotebookEMonitorSemSerie("00000000");
+
+        mockMvc.perform(get("/api/ti/perifericos").param("tipo", "monitor").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$.itens[?(@.id == 10)].serieNaoInformada", contains(true)))
+                .andExpect(jsonPath("$.itens[?(@.id == 3)].serieNaoInformada", contains(false)));
+        mockMvc.perform(get("/api/ti/alertas").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$.grupos[?(@.tipo == 'MONITOR_SEM_SERIE')].nivel", contains("ATENCAO")))
+                .andExpect(jsonPath("$.grupos[?(@.tipo == 'MONITOR_SEM_SERIE')].total", contains(1)))
+                .andExpect(jsonPath("$.grupos[?(@.tipo == 'MONITOR_SEM_SERIE')].itens[0].equipamentoId", contains(10)))
+                .andExpect(jsonPath("$.grupos[?(@.tipo == 'MONITOR_SEM_SERIE')].itens[0].itemtype", contains("Monitor")))
+                .andExpect(jsonPath("$.grupos[?(@.tipo == 'MONITOR_SEM_SERIE')].itens[0].mensagem",
+                        contains("Monitor sem número de série: confira a etiqueta")));
+
+        // a série preenchida pelo editor vai para o GLPI...
+        when(glpi.itemAtual("Monitor", 10)).thenAnswer(i -> json("{\"id\":10,\"name\":\"SKG MK241Y\",\"serial\":\"00000000\","
+                + "\"is_dynamic\":1,\"_infocoms\":[]}"));
+        mockMvc.perform(put("/api/ti/perifericos/10").param("itemtype", "Monitor").header(HttpHeaders.AUTHORIZATION, admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"serie\": \"SKG24A0001\"}"))
+                .andExpect(status().isOk());
+        verify(glpi).atualizarItem("Monitor", 10, Map.of("serial", "SKG24A0001"));
+        // ...e, relida, o alerta some
+        comTelaDoNotebookEMonitorSemSerie("SKG24A0001");
+        mockMvc.perform(get("/api/ti/alertas").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$.grupos[?(@.tipo == 'MONITOR_SEM_SERIE')]", hasSize(0)));
+    }
+
+    // ---- Etiquetas e termo (1.13) ----
+
+    @Test
+    void etiquetasDosItensPedidos() throws Exception {
+        byte[] pdf = mockMvc.perform(get("/api/ti/etiquetas.pdf").param("itens", "computador:1, periferico:5,monitor:3")
+                        .header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF))
+                .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"etiquetas.pdf\""))
+                .andReturn().getResponse().getContentAsByteArray();
+
+        String texto = textoDoPdf(pdf);
+        assertThat(texto).contains("SEM PATRIMÔNIO", "NOTE FINANCEIRO", "Notebook", "000201", "Mouse óptico M90",
+                "DELL P2419H", "S/N MON-TESTE-001", "VR Interior Paulista");
+    }
+
+    @Test
+    void etiquetasDeTodosComFiltro() throws Exception {
+        byte[] pdf = mockMvc.perform(get("/api/ti/etiquetas.pdf").param("todos", "true").param("tipo", "monitor")
+                        .header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+
+        assertThat(textoDoPdf(pdf)).contains("DELL P2419H", "LG 24MK430H", "000150").doesNotContain("NOTE FINANCEIRO 01");
+    }
+
+    @Test
+    void etiquetasComPedidoErrado() throws Exception {
+        for (String itens : new String[]{"", "computador", "computador:x", "cadeira:1"}) {
+            mockMvc.perform(get("/api/ti/etiquetas.pdf").param("itens", itens).header(HttpHeaders.AUTHORIZATION, admin))
+                    .andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(get("/api/ti/etiquetas.pdf").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.mensagem", containsString("todos=true")));
+        mockMvc.perform(get("/api/ti/etiquetas.pdf").param("itens", "periferico:99").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/ti/etiquetas.pdf").param("todos", "true").param("sala", "Sala que não existe")
+                        .header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void termoSemResponsavelResponde400() throws Exception {
+        mockMvc.perform(get("/api/ti/itens/computador/1/termo.pdf").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.mensagem").value("Defina o responsável antes de gerar o termo"));
+        assertThat(alteracaoRepo.count()).isZero();
+    }
+
+    @Test
+    void termoDoComputadorComOsPerifericosLigados() throws Exception {
+        responsavelRepo.save(new Responsavel(1, "Carlos Mendes", LocalDate.of(2025, 3, 2), null, "carla.dias", Instant.now()));
+
+        byte[] pdf = mockMvc.perform(get("/api/ti/itens/computador/1/termo.pdf").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF))
+                .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"termo-computador-1.pdf\""))
+                .andReturn().getResponse().getContentAsByteArray();
+
+        String texto = textoDoPdf(pdf);
+        assertThat(texto).contains("Termo de Responsabilidade de Equipamento", "Carlos Mendes", "NOTE FINANCEIRO 01",
+                "Notebook", "R$ 5.890,00",
+                // ligados ao PC 1 e visíveis: monitor DELL, headset e mouse
+                "DELL P2419H", "Jabra Evolve2 40", "Mouse óptico M90", "000201", "R$ 89,90", "Valor total: R$ 5.979,90",
+                "Declaro que recebi da VR Interior Paulista", "Limeira, ")
+                // o ruído (leitor, composite, celular) e o que não está ligado ao PC ficam de fora
+                .doesNotContain("USB Composite", "multicard", "MTP", "LG 24MK430H", "Nobreak", "HP LaserJet");
+        assertThat(alteracaoRepo.findByItemtypeAndGlpiIdOrderByEmDescIdDesc("Computer", 1))
+                .singleElement().satisfies(a -> {
+                    assertThat(a.getCampo()).isEqualTo("termo");
+                    assertThat(a.getPara()).isEqualTo("termo gerado por Administrador");
+                    assertThat(a.getUsuario()).isEqualTo("admin");
+                });
+        mockMvc.perform(get("/api/ti/itens/computador/1/alteracoes").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$[0].campo").value("termo"));
+    }
+
+    @Test
+    void termoDeUmMonitorSemPerifericos() throws Exception {
+        responsavelRepo.save(new Responsavel("Monitor", 4, "Ana Paula", null, null, "carla.dias", Instant.now()));
+
+        byte[] pdf = mockMvc.perform(get("/api/ti/itens/monitor/4/termo.pdf").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+
+        assertThat(textoDoPdf(pdf)).contains("Ana Paula", "LG 24MK430H", "000150", "R$ 799,00")
+                .doesNotContain("NOTE FINANCEIRO 01", "Jabra", "Mouse óptico");
+        assertThat(alteracaoRepo.findByItemtypeAndGlpiIdOrderByEmDescIdDesc("Monitor", 4))
+                .extracting(Alteracao::getCampo).containsExactly("termo");
+    }
+
+    @Test
+    void termoDoPerifericoComOResponsavelDoComputador() throws Exception {
+        responsavelRepo.save(new Responsavel(1, "Carlos Mendes", null, null, "carla.dias", Instant.now()));
+
+        byte[] pdf = mockMvc.perform(get("/api/ti/itens/periferico/6/termo.pdf").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+
+        assertThat(textoDoPdf(pdf)).contains("Carlos Mendes", "Jabra Evolve2 40").doesNotContain("Mouse óptico");
+    }
+
+    private static String textoDoPdf(byte[] pdf) throws java.io.IOException {
+        assertThat(pdf).startsWith("%PDF-".getBytes(StandardCharsets.US_ASCII));
+        com.lowagie.text.pdf.PdfReader leitor = new com.lowagie.text.pdf.PdfReader(pdf);
+        try {
+            var extrator = new com.lowagie.text.pdf.parser.PdfTextExtractor(leitor);
+            StringBuilder sb = new StringBuilder();
+            for (int pagina = 1; pagina <= leitor.getNumberOfPages(); pagina++) {
+                sb.append(extrator.getTextFromPage(pagina)).append('\n');
+            }
+            return sb.toString();
+        } finally {
+            leitor.close();
+        }
+    }
+
     // ---- Apoio ----
 
     private static MockHttpServletRequestBuilder[] leituras() {
@@ -602,7 +812,9 @@ class TiParqueIntegrationTest {
                 get("/api/ti/tipos-periferico"),
                 get("/api/ti/patrimonio"),
                 get("/api/ti/patrimonio.csv"),
-                get("/api/ti/itens/monitor/3/alteracoes")
+                get("/api/ti/itens/monitor/3/alteracoes"),
+                get("/api/ti/etiquetas.pdf").param("itens", "computador:1"),
+                get("/api/ti/itens/computador/1/termo.pdf")
         };
     }
 

@@ -5,5 +5,7 @@ public enum TipoAlerta {
     SEM_COLETA,
     GARANTIA,
     SEM_PATRIMONIO,
-    SOFTWARE_PROIBIDO
+    SOFTWARE_PROIBIDO,
+    /** Monitor com série vazia ou só de zeros. */
+    MONITOR_SEM_SERIE
 }

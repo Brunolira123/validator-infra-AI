@@ -9,6 +9,7 @@ import br.com.vrinteriorpaulista.validator_infra.ti.glpi.GlpiClientTestes;
 import br.com.vrinteriorpaulista.validator_infra.ti.service.MapeadorItens.ItemGlpi;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -145,11 +146,74 @@ class ClassificadorPerifericoTest {
         assertThat(m.oculto()).isFalse();
     }
 
+    // ---- Monitores (1.13) ----
+
+    private final ClassificadorPeriferico comPaineis = new ClassificadorPeriferico(ignorarPadrao(), paineisPadrao());
+
+    @Test
+    void telaEmbutidaDoNotebook() {
+        // o que o agente cria para a tela do notebook: fabricante do painel e série zerada
+        assertThat(comPaineis.telaDoNotebook("Notebook", "BOE", "0")).isTrue();
+        assertThat(comPaineis.telaDoNotebook("Notebook", "BOE Technology Group Co., Ltd.", "00000000")).isTrue();
+        assertThat(comPaineis.telaDoNotebook("notebook", "AU Optronics", null)).isFalse(); // AUO, não AU Optronics
+        assertThat(comPaineis.telaDoNotebook("Laptop", "AUO", "")).isTrue();
+        assertThat(comPaineis.telaDoNotebook("Notebook", "LG Display", " 0 0 ")).isTrue();
+        assertThat(comPaineis.telaDoNotebook("Notebook", "Samsung Display Corp.", null)).isTrue();
+        // série de verdade: é um monitor, não a tela
+        assertThat(comPaineis.telaDoNotebook("Notebook", "BOE", "BOE0A1B2C")).isFalse();
+        // monitor externo da LG Electronics ou Samsung Electronics não é painel
+        assertThat(comPaineis.telaDoNotebook("Notebook", "LG Electronics", "0")).isFalse();
+        assertThat(comPaineis.telaDoNotebook("Notebook", "Samsung Electronics Co., Ltd", "0")).isFalse();
+        assertThat(comPaineis.telaDoNotebook("Notebook", "SKG", "0")).isFalse();
+        // num desktop não existe tela embutida
+        assertThat(comPaineis.telaDoNotebook("Desktop", "BOE", "0")).isFalse();
+        assertThat(comPaineis.telaDoNotebook(null, "BOE", "0")).isFalse();
+        assertThat(padrao.telaDoNotebook("Notebook", "BOE", "0")).isFalse(); // sem lista configurada
+    }
+
+    @Test
+    void serieVaziaOuSoDeZeros() {
+        assertThat(ClassificadorPeriferico.serieNaoInformada(null)).isTrue();
+        assertThat(ClassificadorPeriferico.serieNaoInformada("")).isTrue();
+        assertThat(ClassificadorPeriferico.serieNaoInformada("0")).isTrue();
+        assertThat(ClassificadorPeriferico.serieNaoInformada("000000000000")).isTrue();
+        assertThat(ClassificadorPeriferico.serieNaoInformada("CN0ABC123")).isFalse();
+        assertThat(ClassificadorPeriferico.serieNaoInformada("1000")).isFalse();
+    }
+
+    @Test
+    void monitorComSerieZeradaMarcaSerieNaoInformada() {
+        ObjectNode m = (ObjectNode) Fixtures.json("monitores.json").get(0).deepCopy();
+        m.put("serial", "00000000");
+        ObjectNode p = (ObjectNode) Fixtures.json("perifericos.json").get(4).deepCopy();
+        p.putNull("serial");
+
+        assertThat(MapeadorItens.item(TipoItem.MONITOR, m, padrao).serieNaoInformada()).isTrue();
+        assertThat(MapeadorItens.item(TipoItem.MONITOR, Fixtures.json("monitores.json").get(0), padrao).serieNaoInformada())
+                .isFalse();
+        // em periférico a série é opcional: nada de alerta
+        assertThat(MapeadorItens.item(TipoItem.PERIFERICO, p, padrao).serieNaoInformada()).isFalse();
+        ItemGlpi tela = MapeadorItens.item(TipoItem.MONITOR, m, padrao).telaDoNotebook();
+        assertThat(tela.oculto()).isTrue();
+        assertThat(tela.motivoOculto()).isEqualTo("tela do notebook");
+        assertThat(tela.serieNaoInformada()).isFalse();
+        assertThat(MapeadorItens.item(TipoItem.PERIFERICO, Fixtures.json("perifericos.json").get(1), padrao).motivoOculto())
+                .isEqualTo("ruído do agente");
+    }
+
     static List<String> ignorarPadrao() {
+        return List.of(propriedade("app.ti.perifericos-ignorar").split(","));
+    }
+
+    static List<String> paineisPadrao() {
+        return List.of(propriedade("app.ti.monitores.paineis-embutidos").split(","));
+    }
+
+    private static String propriedade(String nome) {
         try (var in = Fixtures.class.getResourceAsStream("/application.properties")) {
             Properties p = new Properties();
             p.load(in);
-            return List.of(p.getProperty("app.ti.perifericos-ignorar").split(","));
+            return p.getProperty(nome);
         } catch (java.io.IOException e) {
             throw new java.io.UncheckedIOException(e);
         }

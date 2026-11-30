@@ -73,6 +73,7 @@ public class PatrimonioService {
             Map.entry("aquisicao.garantiaInicio", new Rotulo("Início da garantia", TipoEvento.PATRIMONIO)),
             Map.entry("aquisicao.garantia", new Rotulo("Garantia", TipoEvento.PATRIMONIO)),
             Map.entry("cadastro", new Rotulo("Cadastrado no portal", TipoEvento.PATRIMONIO)),
+            Map.entry("termo", new Rotulo("Termo de responsabilidade", TipoEvento.USUARIO)),
             Map.entry("nome", new Rotulo("Nome", TipoEvento.PATRIMONIO)),
             Map.entry("tipo", new Rotulo("Tipo", TipoEvento.PATRIMONIO)),
             Map.entry("fabricante", new Rotulo("Fabricante", TipoEvento.PATRIMONIO)),

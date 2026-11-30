@@ -116,7 +116,7 @@ public class TiService {
 
         List<Software> todos = e.softwares();
         List<Software> visiveis = incluirSistema ? todos : todos.stream().filter(s -> !mapeador.oculto(s)).toList();
-        ParqueService.DoComputador perifericos = parque.doComputador(e.id(), e.nome(),
+        ParqueService.DoComputador perifericos = parque.doComputador(e.id(), e.nome(), e.tipo(),
                 dado.dados().computador().path("_connections"), avaliado.responsavel(), avaliado.sala());
         return new FichaEquipamentoResponse(dado.fonteDisponivel() && firmwares.fonteDisponivel(), dado.atualizadoEm(),
                 avaliado.resumo(hoje()), estadoId(e.estado()), e.hardware(), e.discos(), e.sistemaOperacional(),
@@ -137,17 +137,24 @@ public class TiService {
         }
         // Monitores (e o que mais estiver em app.ti.alertas.sem-patrimonio-tipos): só o alerta de sem patrimônio
         boolean fonte = carga.fonteDisponivel();
-        if (regras.semPatrimonioAlemDeComputador()) {
-            try {
-                for (ParqueService.Bem b : parque.bensSemComputador()) {
-                    regras.semPatrimonio(b.item().tipoItem().itemtype(), b.item().patrimonio()).ifPresent(alerta ->
-                            porTipo.computeIfAbsent(alerta.tipo(), t -> new ArrayList<>()).add(new AlertasResponse.Ocorrencia(
-                                    b.item().id(), b.item().nome(), null, alerta.nivel(), alerta.mensagem(),
-                                    b.item().tipoItem().itemtype())));
+        // e o monitor sem número de série, que some quando a série é preenchida pelo editor
+        try {
+            for (ParqueService.Bem b : parque.bensSemComputador()) {
+                List<AlertaTi> doBem = new ArrayList<>();
+                if (regras.semPatrimonioAlemDeComputador()) {
+                    regras.semPatrimonio(b.item().tipoItem().itemtype(), b.item().patrimonio()).ifPresent(doBem::add);
                 }
-            } catch (ServicoIndisponivelException ex) {
-                fonte = false;
+                if (b.item().serieNaoInformada()) {
+                    doBem.add(RegrasAlerta.MONITOR_SEM_SERIE);
+                }
+                for (AlertaTi alerta : doBem) {
+                    porTipo.computeIfAbsent(alerta.tipo(), t -> new ArrayList<>()).add(new AlertasResponse.Ocorrencia(
+                            b.item().id(), b.item().nome(), null, alerta.nivel(), alerta.mensagem(),
+                            b.item().tipoItem().itemtype()));
+                }
             }
+        } catch (ServicoIndisponivelException ex) {
+            fonte = false;
         }
         List<AlertasResponse.Grupo> grupos = porTipo.entrySet().stream()
                 .map(g -> new AlertasResponse.Grupo(g.getKey(),

@@ -32,7 +32,7 @@ services:
     logging: *logging
 
   backend:
-    image: brunoliragarcia/validator-backend:${TAG:-1.12.0}
+    image: brunoliragarcia/validator-backend:${TAG:-1.13.0}
     depends_on:
       postgres:
         condition: service_healthy
@@ -57,15 +57,24 @@ services:
       GLPI_URL: ${GLPI_URL:-}
       GLPI_APP_TOKEN: ${GLPI_APP_TOKEN:-}
       GLPI_USER_TOKEN: ${GLPI_USER_TOKEN:-}
+      # Endereço do portal para o QR das etiquetas de patrimônio
+      PORTAL_URL: ${PORTAL_URL:-}
     # O GLPI roda no próprio servidor, fora desta stack: host.docker.internal aponta para o host
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes:
       - fotos:/app/storage/fotos
+    # Mesmo teste do HEALTHCHECK do Dockerfile, com mais tempo de partida: no servidor (HD) o boot passa de 60s
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8075/actuator/health | grep -q '\"status\":\"UP\"' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 180s
     restart: unless-stopped
     logging: *logging
 
   frontend:
-    image: brunoliragarcia/validator-frontend:${TAG:-1.12.0}
+    image: brunoliragarcia/validator-frontend:${TAG:-1.13.0}
     depends_on:
       backend:
         condition: service_healthy

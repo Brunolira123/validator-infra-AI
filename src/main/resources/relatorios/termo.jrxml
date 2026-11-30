@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Termo de responsabilidade de equipamento (TI Interna), sobre o timbrado oficial, com o mesmo esquema do cronograma:
+  página sem margens para o timbrado cobrir a folha; área útil garantida pelo pageHeader de 95pt (a partir da 2ª
+  página; na 1ª o título reserva o topo) e pelo pageFooter de 90pt; na horizontal, o conteúdo vai de x=40 a x=555.
+  O texto padrão vem de relatorios/termo-texto.txt (ou de app.ti.termo.texto), lido a cada termo.
+-->
+<jasperReport name="termo" language="java" pageWidth="595" pageHeight="842" columnWidth="595"
+              leftMargin="0" rightMargin="0" topMargin="0" bottomMargin="0"
+              whenNoDataType="AllSectionsNoDetail" summaryWithPageHeaderAndFooter="true">
+	<style name="Base" default="true" fontName="DejaVu Sans" fontSize="9.0" forecolor="#1F2937"/>
+	<style name="Rotulo" style="Base" fontSize="7.5" forecolor="#667085"/>
+	<style name="Valor" style="Base" fontSize="10.0" bold="true"/>
+	<parameter name="RESPONSAVEL" class="java.lang.String"/>
+	<parameter name="EQUIPAMENTO" class="java.lang.String"/>
+	<parameter name="EMITIDO_EM" class="java.lang.String"/>
+	<parameter name="TEXTO" class="java.lang.String"/>
+	<parameter name="LOCAL_DATA" class="java.lang.String"/>
+	<parameter name="EMPRESA" class="java.lang.String"/>
+	<parameter name="VALOR_TOTAL" class="java.lang.String"/>
+	<field name="tipo" class="java.lang.String"/>
+	<field name="descricao" class="java.lang.String"/>
+	<field name="serie" class="java.lang.String"/>
+	<field name="patrimonio" class="java.lang.String"/>
+	<field name="valor" class="java.lang.String"/>
+	<variable name="PAGINA" resetType="Page" class="java.lang.Integer">
+		<expression><![CDATA[$V{PAGE_NUMBER}]]></expression>
+	</variable>
+	<background height="842">
+		<element kind="image" x="0" y="0" width="595" height="842" scaleImage="FillFrame" hImageAlign="Center" vImageAlign="Middle">
+			<expression><![CDATA["relatorios/timbrado-confidencial.jpg"]]></expression>
+		</element>
+	</background>
+	<pageHeader height="95">
+		<printWhenExpression><![CDATA[$V{PAGE_NUMBER} > 1]]></printWhenExpression>
+	</pageHeader>
+	<title height="191">
+		<element kind="staticText" x="40" y="95" width="515" height="24" fontSize="17.0" bold="true" forecolor="#222222">
+			<text><![CDATA[Termo de Responsabilidade de Equipamento]]></text>
+		</element>
+		<element kind="textField" x="40" y="121" width="515" height="16" fontSize="10.5" forecolor="#344054" textAdjust="StretchHeight">
+			<expression><![CDATA[$P{EMPRESA}]]></expression>
+		</element>
+		<element kind="staticText" x="40" y="149" width="250" height="11" style="Rotulo" positionType="Float">
+			<text><![CDATA[Responsável]]></text>
+		</element>
+		<element kind="textField" x="40" y="160" width="250" height="16" style="Valor" positionType="Float" textAdjust="ScaleFont">
+			<expression><![CDATA[$P{RESPONSAVEL}]]></expression>
+		</element>
+		<element kind="staticText" x="300" y="149" width="150" height="11" style="Rotulo" positionType="Float">
+			<text><![CDATA[Equipamento]]></text>
+		</element>
+		<element kind="textField" x="300" y="160" width="150" height="16" style="Valor" positionType="Float" textAdjust="ScaleFont">
+			<expression><![CDATA[$P{EQUIPAMENTO}]]></expression>
+		</element>
+		<element kind="staticText" x="460" y="149" width="95" height="11" style="Rotulo" positionType="Float">
+			<text><![CDATA[Emitido em]]></text>
+		</element>
+		<element kind="textField" x="460" y="160" width="95" height="16" style="Valor" positionType="Float">
+			<expression><![CDATA[$P{EMITIDO_EM}]]></expression>
+		</element>
+	</title>
+	<columnHeader height="22">
+		<element kind="staticText" x="46" y="0" width="80" height="20" bold="true" vTextAlign="Middle" forecolor="#222222">
+			<text><![CDATA[Tipo]]></text>
+		</element>
+		<element kind="staticText" x="130" y="0" width="185" height="20" bold="true" vTextAlign="Middle" forecolor="#222222">
+			<text><![CDATA[Descrição]]></text>
+		</element>
+		<element kind="staticText" x="319" y="0" width="95" height="20" bold="true" vTextAlign="Middle" forecolor="#222222">
+			<text><![CDATA[Série]]></text>
+		</element>
+		<element kind="staticText" x="418" y="0" width="64" height="20" bold="true" vTextAlign="Middle" forecolor="#222222">
+			<text><![CDATA[Patrimônio]]></text>
+		</element>
+		<element kind="staticText" x="486" y="0" width="67" height="20" bold="true" hTextAlign="Right" vTextAlign="Middle" forecolor="#222222">
+			<text><![CDATA[Valor]]></text>
+		</element>
+		<element kind="line" x="40" y="20" width="515" height="1">
+			<pen lineWidth="1.5" lineColor="#E0512B"/>
+		</element>
+	</columnHeader>
+	<detail>
+		<band height="18">
+			<element kind="textField" x="46" y="2" width="80" height="14" textAdjust="StretchHeight">
+				<expression><![CDATA[$F{tipo}]]></expression>
+			</element>
+			<element kind="textField" x="130" y="2" width="185" height="14" textAdjust="StretchHeight">
+				<expression><![CDATA[$F{descricao}]]></expression>
+			</element>
+			<element kind="textField" x="319" y="2" width="95" height="14" textAdjust="StretchHeight">
+				<expression><![CDATA[$F{serie}]]></expression>
+			</element>
+			<element kind="textField" x="418" y="2" width="64" height="14">
+				<expression><![CDATA[$F{patrimonio}]]></expression>
+			</element>
+			<element kind="textField" x="486" y="2" width="67" height="14" hTextAlign="Right">
+				<expression><![CDATA[$F{valor}]]></expression>
+			</element>
+			<element kind="line" x="40" y="17" width="515" height="1" positionType="Float">
+				<pen lineWidth="0.5" lineColor="#D0D5DD"/>
+			</element>
+		</band>
+	</detail>
+	<columnFooter height="18">
+		<element kind="textField" x="40" y="4" width="200" height="12" style="Rotulo" evaluationTime="Auto">
+			<expression><![CDATA["Página " + $V{PAGINA} + " de " + $V{PAGE_NUMBER}]]></expression>
+		</element>
+	</columnFooter>
+	<pageFooter height="90"/>
+	<summary height="200">
+		<element kind="textField" x="40" y="6" width="513" height="14" bold="true" hTextAlign="Right">
+			<printWhenExpression><![CDATA[$P{VALOR_TOTAL} != null]]></printWhenExpression>
+			<expression><![CDATA["Valor total: " + $P{VALOR_TOTAL}]]></expression>
+		</element>
+		<element kind="textField" x="40" y="30" width="515" height="14" hTextAlign="Justified" textAdjust="StretchHeight">
+			<expression><![CDATA[$P{TEXTO}]]></expression>
+		</element>
+		<element kind="textField" x="40" y="58" width="515" height="14" positionType="Float">
+			<expression><![CDATA[$P{LOCAL_DATA}]]></expression>
+		</element>
+		<element kind="line" x="40" y="140" width="230" height="1" positionType="Float">
+			<pen lineWidth="0.75" lineColor="#1F2937"/>
+		</element>
+		<element kind="textField" x="40" y="144" width="230" height="14" hTextAlign="Center" bold="true" positionType="Float" textAdjust="ScaleFont">
+			<expression><![CDATA[$P{RESPONSAVEL}]]></expression>
+		</element>
+		<element kind="staticText" x="40" y="158" width="230" height="11" style="Rotulo" hTextAlign="Center" positionType="Float">
+			<text><![CDATA[Responsável pelo equipamento]]></text>
+		</element>
+		<element kind="line" x="325" y="140" width="230" height="1" positionType="Float">
+			<pen lineWidth="0.75" lineColor="#1F2937"/>
+		</element>
+		<element kind="textField" x="325" y="144" width="230" height="14" hTextAlign="Center" bold="true" positionType="Float">
+			<expression><![CDATA[$P{EMPRESA}]]></expression>
+		</element>
+		<element kind="staticText" x="325" y="158" width="230" height="11" style="Rotulo" hTextAlign="Center" positionType="Float">
+			<text><![CDATA[Pela empresa]]></text>
+		</element>
+	</summary>
+</jasperReport>

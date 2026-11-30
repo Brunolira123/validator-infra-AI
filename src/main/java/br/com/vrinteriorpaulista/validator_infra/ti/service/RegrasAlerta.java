@@ -28,6 +28,10 @@ public class RegrasAlerta {
     private static final DateTimeFormatter DATA = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private static final DateTimeFormatter DATA_HORA = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
 
+    /** Monitor com série vazia ou só de zeros (o agente não leu a etiqueta). Some quando a série é preenchida. */
+    public static final AlertaTi MONITOR_SEM_SERIE = new AlertaTi(TipoAlerta.MONITOR_SEM_SERIE, StatusEquipamento.ATENCAO,
+            "Monitor sem número de série: confira a etiqueta");
+
     /**
      * Limites em app.ti.alertas.* e app.ti.softwares-proibidos.
      *

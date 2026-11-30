@@ -6,6 +6,7 @@ import br.com.vrinteriorpaulista.validator_infra.ti.dto.ListaPerifericosResponse
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.PatrimonioResponse;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.PerifericoDto;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.TipoItem;
+import br.com.vrinteriorpaulista.validator_infra.ti.service.DocumentosTiService;
 import br.com.vrinteriorpaulista.validator_infra.ti.service.ParqueService;
 import br.com.vrinteriorpaulista.validator_infra.ti.service.PatrimonioService;
 import br.com.vrinteriorpaulista.validator_infra.ti.service.PerifericoService;
@@ -43,11 +44,14 @@ public class TiParqueController {
     private final ParqueService parque;
     private final PerifericoService perifericos;
     private final PatrimonioService patrimonio;
+    private final DocumentosTiService documentos;
 
-    public TiParqueController(ParqueService parque, PerifericoService perifericos, PatrimonioService patrimonio) {
+    public TiParqueController(ParqueService parque, PerifericoService perifericos, PatrimonioService patrimonio,
+                              DocumentosTiService documentos) {
         this.parque = parque;
         this.perifericos = perifericos;
         this.patrimonio = patrimonio;
+        this.documentos = documentos;
     }
 
     // ---- Periféricos ----
@@ -130,6 +134,34 @@ public class TiParqueController {
     public PatrimonioResponse.Item salvarPatrimonio(@PathVariable String tipo, @PathVariable int id,
                                                     @RequestBody JsonNode corpo) {
         return patrimonio.salvar(TipoItem.doSlug(tipo), id, corpo);
+    }
+
+    // ---- Documentos (1.13) ----
+
+    @Operation(summary = "Etiquetas de patrimônio com QR, em A4 Pimaco A4363/6180 (3 x 7 de 63,5 x 38,1 mm)",
+            description = "itens=computador:1,periferico:5 (na ordem pedida) ou todos=true com sala (id ou nome) e tipo, "
+                    + "como na tela Patrimônio. O QR aponta para {app.portal-url}/ti/item/{tipo}/{id}.")
+    @GetMapping(value = "/etiquetas.pdf", produces = MediaType.APPLICATION_PDF_VALUE)
+    public ResponseEntity<byte[]> etiquetas(@RequestParam(required = false) String itens,
+                                            @RequestParam(defaultValue = "false") boolean todos,
+                                            @RequestParam(required = false) String sala,
+                                            @RequestParam(required = false) String tipo) {
+        return pdf(documentos.etiquetas(itens, todos, sala, tipo), "etiquetas.pdf");
+    }
+
+    @Operation(summary = "Termo de responsabilidade do bem (num computador, com os periféricos ligados a ele)",
+            description = "400 sem responsável cadastrado. Fica na auditoria do item: \"termo gerado por ...\".")
+    @GetMapping(value = "/itens/{tipo}/{id}/termo.pdf", produces = MediaType.APPLICATION_PDF_VALUE)
+    public ResponseEntity<byte[]> termo(@PathVariable String tipo, @PathVariable int id) {
+        TipoItem t = TipoItem.doSlug(tipo);
+        return pdf(documentos.termo(t, id), "termo-" + t.slug() + "-" + id + ".pdf");
+    }
+
+    private static ResponseEntity<byte[]> pdf(byte[] conteudo, String nome) {
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + nome + "\"")
+                .body(conteudo);
     }
 
     @GetMapping("/itens/{tipo}/{id}/alteracoes")

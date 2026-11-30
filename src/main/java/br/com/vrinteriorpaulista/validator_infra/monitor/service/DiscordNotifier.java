@@ -76,6 +76,16 @@ public class DiscordNotifier {
         enviar("🔌 **%s**: agente voltou a responder.".formatted(cliente.getNome()));
     }
 
+    /** Webhook configurado (DISCORD_WEBHOOK_URL). */
+    public boolean ligado() {
+        return webhookUrl != null && !webhookUrl.isBlank();
+    }
+
+    /** Alertas da TI Interna (AlertasDiscordTi): a mensagem já vem pronta. */
+    public void tiInterna(String mensagem) {
+        enviar(mensagem);
+    }
+
     private String linhaFalha(ResultadoVerificacao r) {
         String loja = r.getLojaDescricao() != null ? r.getLojaDescricao() : "Loja " + r.getLojaId();
         String referencia = r.getReferencia() != null ? " (" + DATA.format(r.getReferencia()) + ")" : "";

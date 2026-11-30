@@ -154,6 +154,12 @@
             <artifactId>jasperreports-fonts</artifactId>
             <version>${jasperreports.version}</version>
         </dependency>
+        <!-- QR Code das etiquetas de patrimônio (TI Interna); a imagem é montada no código, sem o javase -->
+        <dependency>
+            <groupId>com.google.zxing</groupId>
+            <artifactId>core</artifactId>
+            <version>3.5.3</version>
+        </dependency>
 
         <!-- Spring AI OpenAI (versão gerenciada pelo BOM) -->
         <dependency>

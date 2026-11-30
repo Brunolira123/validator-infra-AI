@@ -24,10 +24,42 @@ public class ClassificadorPeriferico {
     /** Ordem importa: "Webcam" antes de "Headset" (webcam com microfone), "Dock" antes de "Leitor". */
     private static final Map<String, Pattern> TIPOS_POR_NOME = tipos();
 
+    private static final Pattern SO_ZEROS = Pattern.compile("[\\s0]*");
+    private static final java.util.Set<String> TIPOS_NOTEBOOK = java.util.Set.of("notebook", "laptop");
+
     private final List<Pattern> ignorar;
+    private final List<Pattern> paineis;
 
     public ClassificadorPeriferico(Collection<String> ignorar) {
-        this.ignorar = ignorar.stream().map(String::trim).filter(s -> !s.isEmpty()).map(ClassificadorPeriferico::padrao).toList();
+        this(ignorar, List.of());
+    }
+
+    /** @param paineis fabricantes de painel de notebook (app.ti.monitores.paineis-embutidos) */
+    public ClassificadorPeriferico(Collection<String> ignorar, Collection<String> paineis) {
+        this.ignorar = padroes(ignorar);
+        this.paineis = padroes(paineis);
+    }
+
+    /**
+     * Tela embutida do notebook: o agente cria um Monitor com o fabricante do painel (BOE, AUO, LG Display...) e
+     * série vazia ou zerada. Só vale num computador do tipo Notebook (ou Laptop).
+     */
+    public boolean telaDoNotebook(String tipoComputador, String fabricante, String serie) {
+        if (tipoComputador == null || fabricante == null || !serieNaoInformada(serie)
+                || !TIPOS_NOTEBOOK.contains(tipoComputador.trim().toLowerCase(java.util.Locale.ROOT))) {
+            return false;
+        }
+        String alvo = ClassificadorSoftware.semAcento(fabricante);
+        return paineis.stream().anyMatch(p -> p.matcher(alvo).find());
+    }
+
+    /** Série vazia ou só de zeros: o agente não conseguiu ler a do monitor. */
+    public static boolean serieNaoInformada(String serie) {
+        return serie == null || SO_ZEROS.matcher(serie).matches();
+    }
+
+    private static List<Pattern> padroes(Collection<String> trechos) {
+        return trechos.stream().map(String::trim).filter(s -> !s.isEmpty()).map(ClassificadorPeriferico::padrao).toList();
     }
 
     /** Ruído do agente: some da lista (vai para ocultos), mas não é apagado. */

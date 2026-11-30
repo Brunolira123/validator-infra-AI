@@ -19,13 +19,31 @@ final class MapeadorItens {
     private MapeadorItens() {
     }
 
-    /** O que o portal usa de qualquer bem do GLPI. */
+    static final String RUIDO = "ruído do agente";
+    static final String TELA_DO_NOTEBOOK = "tela do notebook";
+
+    /**
+     * O que o portal usa de qualquer bem do GLPI.
+     *
+     * @param motivoOculto      null = visível; senão "ruído do agente" ou "tela do notebook"
+     * @param serieNaoInformada só em monitores: série vazia ou só de zeros (o agente não leu a etiqueta)
+     */
     record ItemGlpi(TipoItem tipoItem, int id, String nome, String tipo, OrigemTipo tipoOrigem, String fabricante,
-                    String modelo, String serie, String patrimonio, String estado, OrigemCadastro origem, boolean oculto,
-                    boolean celularUsb) {
+                    String modelo, String serie, String patrimonio, String estado, OrigemCadastro origem,
+                    String motivoOculto, boolean celularUsb, boolean serieNaoInformada) {
 
         String chave() {
             return MapeadorItens.chave(tipoItem.itemtype(), id);
+        }
+
+        boolean oculto() {
+            return motivoOculto != null;
+        }
+
+        /** A tela embutida do notebook, que o agente cria como monitor: não é bem nem periférico. */
+        ItemGlpi telaDoNotebook() {
+            return new ItemGlpi(tipoItem, id, nome, tipo, tipoOrigem, fabricante, modelo, serie, patrimonio, estado, origem,
+                    TELA_DO_NOTEBOOK, celularUsb, false);
         }
     }
 
@@ -52,11 +70,13 @@ final class MapeadorItens {
                 }
             }
         }
-        boolean oculto = t == TipoItem.PERIFERICO && classificador.oculto(nome, agente);
+        boolean ruido = t == TipoItem.PERIFERICO && classificador.oculto(nome, agente);
+        String serie = MapeadorGlpi.texto(n, "serial");
         return new ItemGlpi(t, n.path("id").asInt(0), nome, tipo, origemTipo, textoDeDropdown(n, "manufacturers_id"),
-                textoDeDropdown(n, t.campoModelo()), MapeadorGlpi.texto(n, "serial"), MapeadorGlpi.texto(n, "otherserial"),
-                textoDeDropdown(n, "states_id"), agente ? OrigemCadastro.AGENTE : OrigemCadastro.MANUAL, oculto,
-                t == TipoItem.PERIFERICO && ClassificadorPeriferico.celularUsb(nome, agente));
+                textoDeDropdown(n, t.campoModelo()), serie, MapeadorGlpi.texto(n, "otherserial"),
+                textoDeDropdown(n, "states_id"), agente ? OrigemCadastro.AGENTE : OrigemCadastro.MANUAL,
+                ruido ? RUIDO : null, t == TipoItem.PERIFERICO && ClassificadorPeriferico.celularUsb(nome, agente),
+                t == TipoItem.MONITOR && ClassificadorPeriferico.serieNaoInformada(serie));
     }
 
     /** Lista em lote: sem templates e sem os da lixeira. */

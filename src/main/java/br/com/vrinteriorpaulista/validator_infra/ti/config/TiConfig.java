@@ -42,7 +42,8 @@ public class TiConfig {
 
     /** Ruído dos periféricos criados pelo agente (leitor de cartão, hub USB, celular em MTP...). */
     @Bean
-    ClassificadorPeriferico classificadorPeriferico(@Value("${app.ti.perifericos-ignorar:}") List<String> ignorar) {
-        return new ClassificadorPeriferico(ignorar);
+    ClassificadorPeriferico classificadorPeriferico(@Value("${app.ti.perifericos-ignorar:}") List<String> ignorar,
+                                                    @Value("${app.ti.monitores.paineis-embutidos:}") List<String> paineis) {
+        return new ClassificadorPeriferico(ignorar, paineis);
     }
 }

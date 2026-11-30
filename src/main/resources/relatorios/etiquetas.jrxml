@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Etiquetas de patrimônio da TI Interna: A4 com 3 x 7 etiquetas de 63,5 x 38,1 mm (180 x 108 pt), padrão Pimaco
+  A4363/6180. Cada registro do detail é uma etiqueta; as colunas são preenchidas na horizontal (1, 2, 3 na primeira
+  linha). Margens, espaço entre colunas e entre linhas vêm de app.ti.etiquetas.* e são aplicados no código
+  (EtiquetasPdf) antes de compilar: os valores daqui são o padrão da Pimaco.
+-->
+<jasperReport name="etiquetas" language="java" pageWidth="595" pageHeight="842" columnCount="3" printOrder="Horizontal"
+              columnWidth="180" columnSpacing="7" leftMargin="20" rightMargin="21" topMargin="43" bottomMargin="43"
+              whenNoDataType="NoPages">
+	<style name="Base" default="true" fontName="DejaVu Sans" fontSize="7.0" forecolor="#111111"/>
+	<!-- "SEM PATRIMÔNIO" em fonte menor, para caber numa linha -->
+	<style name="Patrimonio" style="Base" fontSize="14.0" bold="true">
+		<conditionalStyle fontSize="8.0">
+			<conditionExpression><![CDATA[$F{semPatrimonio}]]></conditionExpression>
+		</conditionalStyle>
+	</style>
+	<field name="qr" class="java.awt.Image"/>
+	<field name="patrimonio" class="java.lang.String"/>
+	<field name="semPatrimonio" class="java.lang.Boolean"/>
+	<field name="nome" class="java.lang.String"/>
+	<field name="tipo" class="java.lang.String"/>
+	<field name="serie" class="java.lang.String"/>
+	<field name="empresa" class="java.lang.String"/>
+	<detail>
+		<band height="108">
+			<element kind="image" key="qr" x="6" y="14" width="80" height="80" scaleImage="RetainShape" hImageAlign="Center" vImageAlign="Middle">
+				<expression><![CDATA[$F{qr}]]></expression>
+			</element>
+			<element kind="textField" key="patrimonio" x="90" y="12" width="84" height="20" style="Patrimonio" vTextAlign="Middle">
+				<expression><![CDATA[$F{patrimonio}]]></expression>
+			</element>
+			<element kind="textField" key="nome" x="90" y="34" width="84" height="22" fontSize="7.5" bold="true">
+				<expression><![CDATA[$F{nome}]]></expression>
+			</element>
+			<element kind="textField" key="tipo" x="90" y="57" width="84" height="10">
+				<expression><![CDATA[$F{tipo}]]></expression>
+			</element>
+			<element kind="textField" key="serie" x="90" y="67" width="84" height="10">
+				<expression><![CDATA[$F{serie}]]></expression>
+			</element>
+			<element kind="textField" key="empresa" x="90" y="84" width="84" height="10" fontSize="6.5" bold="true" forecolor="#E0512B">
+				<expression><![CDATA[$F{empresa}]]></expression>
+			</element>
+		</band>
+	</detail>
+</jasperReport>

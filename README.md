@@ -115,6 +115,8 @@ A IA fica atrás da interface `VisionProvider`. Trocar de provedor (já passou p
 
 A lista completa, com exemplos, fica no Swagger: `http://localhost:8075/swagger-ui.html`.
 
+O módulo TI Interna (`/api/ti/**`, inventário e patrimônio lidos do GLPI) tem um README próprio em [`src/main/java/br/com/vrinteriorpaulista/validator_infra/ti/README.md`](src/main/java/br/com/vrinteriorpaulista/validator_infra/ti/README.md).
+
 <details>
 <summary><b>Exemplo de resposta de <code>GET /api/equipamentos/{id}/analise</code></b></summary>
 
