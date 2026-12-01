@@ -6,19 +6,27 @@ import br.com.vrinteriorpaulista.validator_infra.ti.dto.TipoItem;
 import br.com.vrinteriorpaulista.validator_infra.ti.entity.Alteracao;
 import br.com.vrinteriorpaulista.validator_infra.ti.entity.Colaborador;
 import br.com.vrinteriorpaulista.validator_infra.ti.entity.Termo;
+import br.com.vrinteriorpaulista.validator_infra.ti.entity.TermoArquivo;
 import br.com.vrinteriorpaulista.validator_infra.ti.entity.Vinculo;
 import br.com.vrinteriorpaulista.validator_infra.ti.relatorio.EtiquetasPdf;
 import br.com.vrinteriorpaulista.validator_infra.ti.relatorio.TermoPdf;
 import br.com.vrinteriorpaulista.validator_infra.ti.repository.AlteracaoRepository;
+import br.com.vrinteriorpaulista.validator_infra.ti.repository.TermoArquivoRepository;
 import br.com.vrinteriorpaulista.validator_infra.ti.repository.TermoRepository;
 import br.com.vrinteriorpaulista.validator_infra.ti.service.MapeadorItens.ItemGlpi;
 import br.com.vrinteriorpaulista.validator_infra.ti.service.VinculosTi.Dono;
 import br.com.vrinteriorpaulista.validator_infra.ti.service.ParqueService.Bem;
 import br.com.vrinteriorpaulista.validator_infra.ti.service.ParqueService.Parque;
 import org.springframework.beans.factory.annotation.Value;
+import jakarta.persistence.EntityNotFoundException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.time.Clock;
@@ -45,12 +53,15 @@ public class DocumentosTiService {
     private final TermoPdf termo;
     private final AlteracaoRepository alteracoes;
     private final TermoRepository termos;
+    private final TermoArquivoRepository arquivos;
+    private final TransactionTemplate transacao;
     private final UsuarioLogadoService usuarioLogado;
     private final String portalUrl;
     private final Clock clock;
 
     public DocumentosTiService(ParqueService parque, EtiquetasPdf etiquetas, TermoPdf termo, AlteracaoRepository alteracoes,
-                               TermoRepository termos, UsuarioLogadoService usuarioLogado,
+                               TermoRepository termos, TermoArquivoRepository arquivos,
+                               PlatformTransactionManager transacoes, UsuarioLogadoService usuarioLogado,
                                @Value("${app.portal-url:http://localhost}") String portalUrl,
                                @Value("${app.ti.fuso:America/Sao_Paulo}") String fuso) {
         this.parque = parque;
@@ -58,6 +69,8 @@ public class DocumentosTiService {
         this.termo = termo;
         this.alteracoes = alteracoes;
         this.termos = termos;
+        this.arquivos = arquivos;
+        this.transacao = transacoes == null ? null : new TransactionTemplate(transacoes);
         this.usuarioLogado = usuarioLogado;
         // PORTAL_URL vazio no compose chega aqui como "": o QR precisa de um endereço absoluto
         this.portalUrl = portalUrl.isBlank() ? "http://localhost" : portalUrl.trim().replaceAll("/+$", "");
@@ -120,6 +133,33 @@ public class DocumentosTiService {
 
     // ---- Termo ----
 
+    /** O PDF gerado e o nome com que ele foi entregue (e guardado). */
+    public record ArquivoPdf(String nome, byte[] pdf) {}
+
+    public static String nomeDoTermo(TipoItem tipo, int id) {
+        return "termo-" + tipo.slug() + "-" + id + ".pdf";
+    }
+
+    public static String nomeDoTermoDoColaborador(long id) {
+        return "termo-colaborador-" + id + ".pdf";
+    }
+
+    /** O PDF exatamente como foi entregue na geração; 404 se o termo não existe ou é de antes da 1.14.1. */
+    public ArquivoPdf arquivo(long termoId) {
+        TermoArquivo a = arquivos.findById(termoId)
+                .orElseThrow(() -> new EntityNotFoundException(termos.existsById(termoId)
+                        ? "O PDF deste termo não foi guardado (gerado antes da 1.14.1)" : "Termo não encontrado"));
+        return new ArquivoPdf(a.getNome(), a.getPdf());
+    }
+
+    static String sha256(byte[] dados) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(dados));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /** Termo de um bem (num computador, com os periféricos ligados a ele), com os dados do colaborador responsável. */
     public byte[] termo(TipoItem tipo, int id) {
         Parque p = parque.carregar();
@@ -135,7 +175,7 @@ public class DocumentosTiService {
         Dono dono = bem.responsavel();
         byte[] pdf = gerar(dono.nome(), dono.documento(), dono.vinculo(),
                 bem.departamento() != null ? bem.departamento().nome() : null, bem.item().nome(), bens,
-                Termo.Escopo.ITEM, dono.colaboradorId(), tipo.itemtype(), id);
+                Termo.Escopo.ITEM, dono.colaboradorId(), tipo.itemtype(), id, nomeDoTermo(tipo, id));
         alteracoes.save(new Alteracao(tipo.itemtype(), id, "termo", null, "termo gerado por " + quem(), usuarioLogado.usuario().getLogin(),
                 clock.instant()));
         return pdf;
@@ -147,7 +187,8 @@ public class DocumentosTiService {
             throw new IllegalArgumentException("O colaborador não tem itens sob responsabilidade");
         }
         byte[] pdf = gerar(c.getNome(), c.getDocumento(), c.getVinculo(), departamento,
-                bens.size() + (bens.size() == 1 ? " item" : " itens"), bens, Termo.Escopo.COLABORADOR, c.getId(), null, null);
+                bens.size() + (bens.size() == 1 ? " item" : " itens"), bens, Termo.Escopo.COLABORADOR, c.getId(), null, null,
+                nomeDoTermoDoColaborador(c.getId()));
         alteracoes.save(new Alteracao(PatrimonioService.ITEMTYPE_COLABORADOR, Math.toIntExact(c.getId()), "termo", null,
                 "termo gerado por " + quem() + " (" + bens.size() + (bens.size() == 1 ? " item)" : " itens)"),
                 usuarioLogado.usuario().getLogin(), clock.instant()));
@@ -155,7 +196,8 @@ public class DocumentosTiService {
     }
 
     private byte[] gerar(String nome, String documento, Vinculo vinculo, String departamento, String equipamento,
-                         List<Bem> bens, Termo.Escopo escopo, Long colaboradorId, String itemtype, Integer glpiId) {
+                         List<Bem> bens, Termo.Escopo escopo, Long colaboradorId, String itemtype, Integer glpiId,
+                         String nomeArquivo) {
         if (vinculo == null) {
             throw new IllegalArgumentException("Defina o vínculo do responsável (CLT, PJ…) antes de gerar o termo");
         }
@@ -183,7 +225,11 @@ public class DocumentosTiService {
             t.getItens().add(new Termo.Item(i.tipoItem().itemtype(), i.id(), i.nome(), i.tipo(), i.patrimonio(),
                     b.aquisicao() != null ? b.aquisicao().valor() : null));
         }
-        termos.save(t);
+        // o termo e o PDF guardado entram juntos: GET /api/ti/termos/{id}.pdf devolve estes mesmos bytes
+        transacao.executeWithoutResult(s -> {
+            Termo salvo = termos.save(t);
+            arquivos.save(new TermoArquivo(salvo.getId(), pdf, sha256(pdf), pdf.length, nomeArquivo));
+        });
         return pdf;
     }
 

@@ -5,6 +5,7 @@ import br.com.vrinteriorpaulista.validator_infra.ti.dto.ColaboradorResponse;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.DesligamentoResponse;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.ListaColaboradoresResponse;
 import br.com.vrinteriorpaulista.validator_infra.ti.service.ColaboradorService;
+import br.com.vrinteriorpaulista.validator_infra.ti.service.DocumentosTiService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -67,11 +68,12 @@ public class TiColaboradorController {
         return service.criar(dados);
     }
 
-    @Operation(summary = "Substitui o cadastro do colaborador",
-            description = "Campo ausente fica vazio. ativo=false com itens responde 409: use o desligamento.")
+    @Operation(summary = "Altera o cadastro do colaborador",
+            description = "Como o PUT de patrimônio: campo ausente não muda, null explícito (ou texto vazio) apaga. "
+                    + "ativo=false com itens responde 409: use o desligamento.")
     @PutMapping("/{id}")
-    public ColaboradorResponse atualizar(@PathVariable long id, @RequestBody @Valid ColaboradorRequest dados) {
-        return service.atualizar(id, dados);
+    public ColaboradorResponse atualizar(@PathVariable long id, @RequestBody JsonNode corpo) {
+        return service.atualizar(id, corpo);
     }
 
     @Operation(summary = "Exclui o colaborador", description = "Só sem itens vinculados; com itens, 409 \"Devolva ou "
@@ -96,7 +98,7 @@ public class TiColaboradorController {
     public ResponseEntity<byte[]> termo(@PathVariable long id) {
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_PDF)
-                .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"termo-colaborador-" + id + ".pdf\"")
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + DocumentosTiService.nomeDoTermoDoColaborador(id) + "\"")
                 .body(service.termo(id));
     }
 }

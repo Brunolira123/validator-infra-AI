@@ -179,7 +179,15 @@ public class TiParqueController {
     @GetMapping(value = "/itens/{tipo}/{id}/termo.pdf", produces = MediaType.APPLICATION_PDF_VALUE)
     public ResponseEntity<byte[]> termo(@PathVariable String tipo, @PathVariable int id) {
         TipoItem t = TipoItem.doSlug(tipo);
-        return pdf(documentos.termo(t, id), "termo-" + t.slug() + "-" + id + ".pdf");
+        return pdf(documentos.termo(t, id), DocumentosTiService.nomeDoTermo(t, id));
+    }
+
+    @Operation(summary = "PDF guardado de um termo já gerado (o mesmo arquivo, byte a byte)",
+            description = "404 se o termo não existe ou foi gerado antes da 1.14.1 (arquivado: false no histórico).")
+    @GetMapping(value = "/termos/{id}.pdf", produces = MediaType.APPLICATION_PDF_VALUE)
+    public ResponseEntity<byte[]> termoArquivado(@PathVariable long id) {
+        DocumentosTiService.ArquivoPdf a = documentos.arquivo(id);
+        return pdf(a.pdf(), a.nome());
     }
 
     private static ResponseEntity<byte[]> pdf(byte[] conteudo, String nome) {

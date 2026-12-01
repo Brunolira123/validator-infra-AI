@@ -23,9 +23,12 @@ import br.com.vrinteriorpaulista.validator_infra.ti.repository.AlteracaoReposito
 import br.com.vrinteriorpaulista.validator_infra.ti.repository.ColaboradorRepository;
 import br.com.vrinteriorpaulista.validator_infra.ti.repository.DepartamentoRepository;
 import br.com.vrinteriorpaulista.validator_infra.ti.repository.ResponsavelRepository;
+import br.com.vrinteriorpaulista.validator_infra.ti.repository.TermoArquivoRepository;
 import br.com.vrinteriorpaulista.validator_infra.ti.repository.TermoRepository;
 import br.com.vrinteriorpaulista.validator_infra.ti.service.ParqueService.Bem;
 import jakarta.persistence.EntityNotFoundException;
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.Validator;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -73,6 +76,8 @@ public class ColaboradorService {
     private final ResponsavelRepository responsaveis;
     private final DepartamentoRepository departamentos;
     private final TermoRepository termos;
+    private final TermoArquivoRepository arquivos;
+    private final Validator validador;
     private final AlteracaoRepository alteracoes;
     private final UsuarioLogadoService usuarioLogado;
     private final TransactionTemplate transacao;
@@ -81,7 +86,8 @@ public class ColaboradorService {
 
     public ColaboradorService(GlpiClient glpi, TiService tiService, DocumentosTiService documentos, ColaboradorRepository repo,
                               ResponsavelRepository responsaveis, DepartamentoRepository departamentos,
-                              TermoRepository termos, AlteracaoRepository alteracoes, UsuarioLogadoService usuarioLogado,
+                              TermoRepository termos, TermoArquivoRepository arquivos, Validator validador,
+                              AlteracaoRepository alteracoes, UsuarioLogadoService usuarioLogado,
                               PlatformTransactionManager transacoes,
                               @Value("${app.ti.estado-estoque:Estoque}") String estadoEstoque,
                               @Value("${app.ti.fuso:America/Sao_Paulo}") String fuso) {
@@ -92,6 +98,8 @@ public class ColaboradorService {
         this.responsaveis = responsaveis;
         this.departamentos = departamentos;
         this.termos = termos;
+        this.arquivos = arquivos;
+        this.validador = validador;
         this.alteracoes = alteracoes;
         this.usuarioLogado = usuarioLogado;
         this.transacao = new TransactionTemplate(transacoes);
@@ -161,12 +169,19 @@ public class ColaboradorService {
         return buscar(c.getId());
     }
 
-    public ColaboradorResponse atualizar(long id, ColaboradorRequest dados) {
+    /**
+     * PUT parcial, como o do patrimônio: campo ausente não muda, null explícito (ou texto vazio) apaga. nome não pode
+     * ser apagado; ativo null também não muda.
+     */
+    public ColaboradorResponse atualizar(long id, JsonNode corpo) {
         glpi.exigirConfiguracao();
+        if (corpo == null || !corpo.isObject()) throw new IllegalArgumentException("O corpo deve ser um objeto JSON");
         String login = usuarioLogado.atual().login();
         Instant agora = clock.instant();
         transacao.executeWithoutResult(s -> {
             Colaborador c = carregar(id);
+            ColaboradorRequest dados = mesclar(c, corpo);
+            validar(dados);
             boolean desativando = c.isAtivo() && Boolean.FALSE.equals(dados.ativo());
             if (desativando && responsaveis.countByColaboradorId(id) > 0) {
                 throw new IllegalStateException("Para desligar quem tem itens, use o desligamento (POST /api/ti/colaboradores/"
@@ -398,10 +413,13 @@ public class ColaboradorService {
     }
 
     private List<ColaboradorResponse.TermoGerado> termosDe(long id) {
-        return termos.findByColaboradorIdOrderByGeradoEmDescIdDesc(id).stream()
+        List<Termo> lista = termos.findByColaboradorIdOrderByGeradoEmDescIdDesc(id);
+        java.util.Set<Long> arquivados = lista.isEmpty() ? java.util.Set.of()
+                : arquivos.arquivados(lista.stream().map(Termo::getId).toList());
+        return lista.stream()
                 .map(t -> new ColaboradorResponse.TermoGerado(t.getId(), t.getEscopo().name(),
                         LocalDateTime.ofInstant(t.getGeradoEm(), clock.getZone()), t.getGeradoPor(), t.getGeradoPorNome(),
-                        t.getItens().stream().map(ColaboradorService::termoItem).toList()))
+                        arquivados.contains(t.getId()), t.getItens().stream().map(ColaboradorService::termoItem).toList()))
                 .toList();
     }
 
@@ -475,6 +493,57 @@ public class ColaboradorService {
             c.setDesligadoEm(ativo ? null : LocalDate.now(clock));
         }
         return m;
+    }
+
+    /** O cadastro atual com os campos presentes no corpo por cima. */
+    static ColaboradorRequest mesclar(Colaborador c, JsonNode corpo) {
+        Long departamentoId = c.getDepartamentoId();
+        if (corpo.has("departamentoId")) {
+            JsonNode v = corpo.get("departamentoId");
+            if (v.isNull()) departamentoId = null;
+            else if (v.isIntegralNumber()) departamentoId = v.asLong();
+            else throw new IllegalArgumentException("departamentoId deve ser um número");
+        }
+        LocalDate inicio = c.getInicio();
+        if (corpo.has("inicio")) {
+            JsonNode v = corpo.get("inicio");
+            if (v.isNull()) inicio = null;
+            else {
+                try {
+                    inicio = v.isString() && !v.stringValue().isBlank() ? LocalDate.parse(v.stringValue().trim()) : null;
+                } catch (DateTimeParseException e) {
+                    throw new IllegalArgumentException("inicio deve ser uma data AAAA-MM-DD");
+                }
+                if (inicio == null && !v.isString()) throw new IllegalArgumentException("inicio deve ser uma data AAAA-MM-DD");
+            }
+        }
+        boolean ativo = c.isAtivo();
+        if (corpo.has("ativo") && !corpo.get("ativo").isNull()) {
+            if (!corpo.get("ativo").isBoolean()) throw new IllegalArgumentException("ativo deve ser true ou false");
+            ativo = corpo.get("ativo").booleanValue();
+        }
+        return new ColaboradorRequest(texto(corpo, "nome", c.getNome()), texto(corpo, "cargo", c.getCargo()), departamentoId,
+                texto(corpo, "email", c.getEmail()), texto(corpo, "telefone", c.getTelefone()),
+                texto(corpo, "whatsapp", c.getWhatsapp()), texto(corpo, "ramal", c.getRamal()),
+                texto(corpo, "vinculo", c.getVinculo() == null ? null : c.getVinculo().name()),
+                texto(corpo, "documento", c.getDocumento()), inicio, ativo, texto(corpo, "observacao", c.getObservacao()));
+    }
+
+    private static String texto(JsonNode corpo, String campo, String atual) {
+        if (!corpo.has(campo)) return atual;
+        JsonNode v = corpo.get(campo);
+        if (v.isNull()) return null;
+        if (!v.isString()) throw new IllegalArgumentException(campo + " deve ser texto");
+        return v.stringValue();
+    }
+
+    private void validar(ColaboradorRequest dados) {
+        var erros = validador.validate(dados);
+        if (!erros.isEmpty()) {
+            ConstraintViolation<ColaboradorRequest> e = erros.stream()
+                    .min(Comparator.comparing(v -> v.getPropertyPath().toString())).orElseThrow();
+            throw new IllegalArgumentException(e.getPropertyPath() + ": " + e.getMessage());
+        }
     }
 
     private String nomeDepartamento(Long id) {

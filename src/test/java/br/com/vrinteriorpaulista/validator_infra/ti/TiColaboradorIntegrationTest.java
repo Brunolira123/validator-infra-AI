@@ -15,6 +15,7 @@ import br.com.vrinteriorpaulista.validator_infra.ti.repository.DepartamentoRepos
 import br.com.vrinteriorpaulista.validator_infra.ti.repository.ItemDepartamentoRepository;
 import br.com.vrinteriorpaulista.validator_infra.ti.repository.MesaRepository;
 import br.com.vrinteriorpaulista.validator_infra.ti.repository.ResponsavelRepository;
+import br.com.vrinteriorpaulista.validator_infra.ti.repository.TermoArquivoRepository;
 import br.com.vrinteriorpaulista.validator_infra.ti.repository.TermoRepository;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.BeforeEach;
@@ -80,6 +81,8 @@ class TiColaboradorIntegrationTest {
     @Autowired
     private TermoRepository termoRepo;
     @Autowired
+    private TermoArquivoRepository termoArquivoRepo;
+    @Autowired
     private DepartamentoRepository departamentoRepo;
     @Autowired
     private ItemDepartamentoRepository itemDepartamentoRepo;
@@ -96,6 +99,7 @@ class TiColaboradorIntegrationTest {
         admin = token();
         alteracaoRepo.deleteAll();
         responsavelRepo.deleteAll();
+        termoArquivoRepo.deleteAll();
         termoRepo.deleteAll();
         colaboradorRepo.deleteAll();
         itemDepartamentoRepo.deleteAll();
@@ -179,6 +183,54 @@ class TiColaboradorIntegrationTest {
         assertThat(colaboradorRepo.count()).isEqualTo(1);
         mockMvc.perform(get("/api/ti/colaboradores/999999").header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void putParcialCampoAusenteNaoMudaENullApaga() throws Exception {
+        long suporte = departamento("Suporte");
+        long id = id(mockMvc.perform(post("/api/ti/colaboradores").header(HttpHeaders.AUTHORIZATION, admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"nome\": \"Carlos Mendes\", \"cargo\": \"Analista\", "
+                                + "\"departamentoId\": " + suporte + ", \"ramal\": \"214\", \"vinculo\": \"CLT\", "
+                                + "\"documento\": \"123.456.789-09\", \"inicio\": \"2024-02-01\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+
+        // editar só o cargo mantém o CPF e o resto
+        mockMvc.perform(put("/api/ti/colaboradores/" + id).header(HttpHeaders.AUTHORIZATION, admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"cargo\": \"Coordenador\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cargo").value("Coordenador"))
+                .andExpect(jsonPath("$.nome").value("Carlos Mendes"))
+                .andExpect(jsonPath("$.documento").value("***.456.789-**"))
+                .andExpect(jsonPath("$.vinculo").value("CLT"))
+                .andExpect(jsonPath("$.ramal").value("214"))
+                .andExpect(jsonPath("$.departamento.nome").value("Suporte"))
+                .andExpect(jsonPath("$.inicio").value("2024-02-01"))
+                .andExpect(jsonPath("$.ativo").value(true));
+        assertThat(colaboradorRepo.findById(id).orElseThrow().getDocumento()).isEqualTo("12345678909");
+        assertThat(alteracaoRepo.findByItemtypeAndGlpiIdOrderByEmDescIdDesc("Colaborador", Math.toIntExact(id)))
+                .filteredOn(a -> a.getDe() != null).extracting(Alteracao::getCampo).containsExactly("cargo");
+
+        // null explícito apaga
+        mockMvc.perform(put("/api/ti/colaboradores/" + id).header(HttpHeaders.AUTHORIZATION, admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"documento\": null, \"departamentoId\": null, "
+                                + "\"ramal\": null, \"inicio\": null}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.documento").doesNotExist())
+                .andExpect(jsonPath("$.departamento").doesNotExist())
+                .andExpect(jsonPath("$.ramal").doesNotExist())
+                .andExpect(jsonPath("$.inicio").doesNotExist())
+                .andExpect(jsonPath("$.cargo").value("Coordenador"));
+        assertThat(colaboradorRepo.findById(id).orElseThrow().getDocumento()).isNull();
+
+        // nome não pode ser apagado; tipos errados e e-mail inválido dão 400 sem mudar nada
+        for (String corpo : new String[]{"{\"nome\": null}", "{\"nome\": \"  \"}", "{\"departamentoId\": \"x\"}",
+                "{\"inicio\": \"01/02/2024\"}", "{\"ativo\": \"sim\"}", "{\"email\": \"sem-arroba\"}",
+                "{\"documento\": \"123.456.789-00\"}", "[]"}) {
+            mockMvc.perform(put("/api/ti/colaboradores/" + id).header(HttpHeaders.AUTHORIZATION, admin)
+                            .contentType(MediaType.APPLICATION_JSON).content(corpo))
+                    .andExpect(status().isBadRequest());
+        }
+        assertThat(colaboradorRepo.findById(id).orElseThrow().getNome()).isEqualTo("Carlos Mendes");
     }
 
     // ---- Lista ----
@@ -382,6 +434,69 @@ class TiColaboradorIntegrationTest {
         // a lista não traz os termos
         mockMvc.perform(get("/api/ti/colaboradores").header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(jsonPath("$.itens[0].termos").doesNotExist());
+    }
+
+    @Test
+    void termoGeradoFicaArquivadoEBaixaOMesmoPdf() throws Exception {
+        long carlos = colaborador("Carlos Mendes", "CLT", null);
+        dono("Computer", 1, carlos);
+        dono("Monitor", 4, carlos);
+
+        byte[] doColaborador = mockMvc.perform(get("/api/ti/colaboradores/" + carlos + "/termo.pdf")
+                        .header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        byte[] doItem = mockMvc.perform(get("/api/ti/itens/monitor/4/termo.pdf").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+
+        var lista = termoRepo.findByColaboradorIdOrderByGeradoEmDescIdDesc(carlos);
+        assertThat(lista).hasSize(2);
+        long idItem = lista.get(0).getId();
+        long idColaborador = lista.get(1).getId();
+        var arquivo = termoArquivoRepo.findById(idColaborador).orElseThrow();
+        assertThat(arquivo.getSha256()).isEqualTo(sha256(doColaborador));
+        assertThat(arquivo.getTamanho()).isEqualTo(doColaborador.length);
+
+        byte[] baixado = mockMvc.perform(get("/api/ti/termos/" + idColaborador + ".pdf").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF))
+                .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"termo-colaborador-" + carlos + ".pdf\""))
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(sha256(baixado)).isEqualTo(sha256(doColaborador));
+        byte[] baixadoItem = mockMvc.perform(get("/api/ti/termos/" + idItem + ".pdf").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"termo-monitor-4.pdf\""))
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(sha256(baixadoItem)).isEqualTo(sha256(doItem));
+
+        mockMvc.perform(get("/api/ti/colaboradores/" + carlos).header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$.termos[0].arquivado").value(true))
+                .andExpect(jsonPath("$.termos[1].arquivado").value(true));
+    }
+
+    @Test
+    void termoSemArquivoOuInexistenteResponde404() throws Exception {
+        long carlos = colaborador("Carlos Mendes", "CLT", null);
+        // como os termos gerados antes da 1.14.1: só o histórico, sem PDF guardado
+        Termo antigo = new Termo();
+        antigo.setColaboradorId(carlos);
+        antigo.setColaboradorNome("Carlos Mendes");
+        antigo.setEscopo(Termo.Escopo.COLABORADOR);
+        antigo.setGeradoEm(Instant.parse("2026-11-20T12:00:00Z"));
+        antigo.setGeradoPor("admin");
+        long id = termoRepo.save(antigo).getId();
+
+        mockMvc.perform(get("/api/ti/termos/" + id + ".pdf").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.mensagem", containsString("1.14.1")));
+        mockMvc.perform(get("/api/ti/termos/999999.pdf").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/ti/colaboradores/" + carlos).header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$.termos", hasSize(1)))
+                .andExpect(jsonPath("$.termos[0].arquivado").value(false));
+    }
+
+    private static String sha256(byte[] dados) throws Exception {
+        return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(dados));
     }
 
     @Test

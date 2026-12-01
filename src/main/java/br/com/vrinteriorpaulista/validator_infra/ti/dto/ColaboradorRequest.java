@@ -7,7 +7,8 @@ import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
 
 /**
- * POST e PUT de /api/ti/colaboradores (o PUT substitui o cadastro inteiro: campo ausente fica vazio).
+ * POST de /api/ti/colaboradores. O PUT (1.14.1) lê o corpo cru: o cadastro atual com os campos presentes por cima
+ * (ausente não muda, null apaga) e depois valida com estas mesmas regras.
  *
  * @param vinculo   CLT, PJ, ESTAGIO ou OUTRO
  * @param documento CPF ou CNPJ, com ou sem pontuação, com os dígitos verificadores conferidos

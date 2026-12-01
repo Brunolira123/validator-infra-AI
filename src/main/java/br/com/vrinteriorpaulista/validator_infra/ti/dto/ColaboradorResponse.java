@@ -46,11 +46,12 @@ public record ColaboradorResponse(long id, String nome, String cargo, Departamen
 
     /**
      * @param escopo     COLABORADOR (todos os itens) ou ITEM (o termo de um bem)
+     * @param arquivado  true se o PDF ficou guardado (1.14.1 em diante): GET /api/ti/termos/{id}.pdf
      * @param geradoEm   horário de São Paulo
      * @param geradoPor  login de quem gerou
      */
     public record TermoGerado(long id, String escopo, LocalDateTime geradoEm, String geradoPor, String geradoPorNome,
-                              List<TermoItem> itens) {}
+                              boolean arquivado, List<TermoItem> itens) {}
 
     public record TermoItem(String itemtype, Integer id, String tipo, String nome, String patrimonio, BigDecimal valor) {}
 }

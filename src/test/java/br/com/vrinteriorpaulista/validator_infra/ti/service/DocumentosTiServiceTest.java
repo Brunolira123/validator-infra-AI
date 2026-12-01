@@ -64,6 +64,6 @@ class DocumentosTiServiceTest {
     }
 
     private static DocumentosTiService servico(String portal) {
-        return new DocumentosTiService(null, null, null, null, null, null, portal, "America/Sao_Paulo");
+        return new DocumentosTiService(null, null, null, null, null, null, null, null, portal, "America/Sao_Paulo");
     }
 }

@@ -78,6 +78,11 @@ auditoria do item e no histórico de termos do colaborador (`ti.termo`, com os i
 `GET /api/ti/colaboradores/{id}/termo.pdf` gera um termo só com todos os itens do colaborador: os dele e os
 periféricos ligados aos computadores dele. O termo mostra o departamento.
 
+Desde a 1.14.1 o PDF de cada termo gerado fica guardado em `ti.termo_arquivo` (bytes, SHA-256, tamanho e o nome do
+arquivo). `GET /api/ti/termos/{id}.pdf` devolve exatamente esse arquivo, com o nome original no
+`Content-Disposition`. No histórico (`termos[]` do colaborador), `arquivado` diz se há PDF guardado; os termos
+gerados antes da 1.14.1 aparecem com `false` e respondem 404.
+
 O texto padrão está em `src/main/resources/relatorios/termo-texto.txt`. Para trocar sem gerar outra imagem, aponte
 `app.ti.termo.texto` para um arquivo fora do jar (`file:/app/termo-texto.txt`), que é lido a cada termo.
 Placeholders: `{responsavel}`, `{documento_frase}` ("inscrito(a) no CPF sob o nº ..., ", vazio sem documento),
@@ -99,6 +104,9 @@ aparece no termo. As mudanças de cadastro ficam na auditoria (`itemtype` `Colab
 
 No editor de patrimônio, `colaboradorId` escolhe o colaborador. O texto `responsavel` continua aceito: se não houver
 colaborador com esse nome, ele é criado. `responsavelDocumento` e `responsavelVinculo` são gravados no colaborador.
+
+`PUT /api/ti/colaboradores/{id}` funciona como o PUT de patrimônio: campo ausente não muda, `null` explícito (ou
+texto vazio) apaga. `nome` não pode ser apagado e `ativo` ausente ou null não muda.
 
 `DELETE /api/ti/colaboradores/{id}` só apaga quem não tem itens (409 "Devolva ou transfira os N itens antes").
 `POST /api/ti/colaboradores/{id}/desligar` com `{ "data": "2026-12-01", "destinoItens": "ESTOQUE" | colaboradorId }`
