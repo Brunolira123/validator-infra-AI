@@ -7,8 +7,11 @@ import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.ItemCadastroGlpi;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.PatrimonioResponse;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.TipoItem;
+import br.com.vrinteriorpaulista.validator_infra.ti.config.MigracaoTi;
+import br.com.vrinteriorpaulista.validator_infra.ti.entity.Colaborador;
 import br.com.vrinteriorpaulista.validator_infra.ti.entity.ResponsavelId;
 import br.com.vrinteriorpaulista.validator_infra.ti.entity.Alteracao;
+import br.com.vrinteriorpaulista.validator_infra.ti.repository.ColaboradorRepository;
 import br.com.vrinteriorpaulista.validator_infra.ti.entity.DocumentoFiscal;
 import br.com.vrinteriorpaulista.validator_infra.ti.entity.Vinculo;
 import br.com.vrinteriorpaulista.validator_infra.ti.entity.Responsavel;
@@ -55,8 +58,11 @@ public class PatrimonioService {
 
     static final int MAX_FORNECEDORES = 20;
 
-    private static final Set<String> CAMPOS_RAIZ = Set.of("patrimonio", "estadoId", "responsavel", "responsavelDesde",
-            "responsavelObservacao", "responsavelDocumento", "responsavelVinculo", "aquisicao");
+    private static final Set<String> CAMPOS_RAIZ = Set.of("patrimonio", "estadoId", "colaboradorId", "responsavel",
+            "responsavelDesde", "responsavelObservacao", "responsavelDocumento", "responsavelVinculo", "aquisicao");
+
+    /** itemtype das linhas de auditoria de um colaborador (glpi_id = id do colaborador). */
+    public static final String ITEMTYPE_COLABORADOR = "Colaborador";
     private static final Set<String> CAMPOS_AQUISICAO = Set.of("dataCompra", "fornecedor", "notaFiscal", "valor",
             "garantiaInicio", "garantiaMeses", "garantiaVitalicia");
 
@@ -79,6 +85,7 @@ public class PatrimonioService {
             Map.entry("aquisicao.garantia", new Rotulo("Garantia", TipoEvento.PATRIMONIO)),
             Map.entry("cadastro", new Rotulo("Cadastrado no portal", TipoEvento.PATRIMONIO)),
             Map.entry("termo", new Rotulo("Termo de responsabilidade", TipoEvento.USUARIO)),
+            Map.entry("departamento", new Rotulo("Departamento", TipoEvento.PATRIMONIO)),
             Map.entry("nome", new Rotulo("Nome", TipoEvento.PATRIMONIO)),
             Map.entry("tipo", new Rotulo("Tipo", TipoEvento.PATRIMONIO)),
             Map.entry("fabricante", new Rotulo("Fabricante", TipoEvento.PATRIMONIO)),
@@ -92,19 +99,21 @@ public class PatrimonioService {
     private final TiService tiService;
     private final ParqueService parque;
     private final ResponsavelRepository responsaveis;
+    private final ColaboradorRepository colaboradores;
     private final AlteracaoRepository alteracoes;
     private final UsuarioLogadoService usuarioLogado;
     private final TransactionTemplate transacao;
     private final Clock clock;
 
     public PatrimonioService(GlpiClient glpi, TiService tiService, ParqueService parque, ResponsavelRepository responsaveis,
-                             AlteracaoRepository alteracoes, UsuarioLogadoService usuarioLogado,
-                             PlatformTransactionManager transacoes,
+                             ColaboradorRepository colaboradores, AlteracaoRepository alteracoes,
+                             UsuarioLogadoService usuarioLogado, PlatformTransactionManager transacoes,
                              @Value("${app.ti.fuso:America/Sao_Paulo}") String fuso) {
         this.glpi = glpi;
         this.tiService = tiService;
         this.parque = parque;
         this.responsaveis = responsaveis;
+        this.colaboradores = colaboradores;
         this.alteracoes = alteracoes;
         this.usuarioLogado = usuarioLogado;
         this.transacao = new TransactionTemplate(transacoes);
@@ -191,6 +200,13 @@ public class PatrimonioService {
         JsonNode atual = computador_ ? glpi.computadorAtual(id) : glpi.itemAtual(itemtype, id); // 404 se não existe
         Responsavel responsavelAtual = responsaveis.findById(new ResponsavelId(itemtype, id)).orElse(null);
         validarResponsavel(pedido, responsavelAtual);
+        if (pedido.colaboradorId().valor() != null) {
+            Colaborador c = colaboradores.findById(pedido.colaboradorId().valor())
+                    .orElseThrow(() -> new IllegalArgumentException("Colaborador " + pedido.colaboradorId().valor() + " não existe"));
+            if (!c.isAtivo()) {
+                throw new IllegalArgumentException("O colaborador " + c.getNome() + " está desligado");
+            }
+        }
         if (tipo == TipoItem.PERIFERICO && pedido.patrimonio().presente() && pedido.patrimonio().valor() != null
                 && ClassificadorPeriferico.celularUsb(MapeadorGlpi.texto(atual, "name"), atual.path("is_dynamic").asInt(0) == 1)) {
             throw new IllegalArgumentException("Celular conectado por USB (MTP) não vira patrimônio. "
@@ -327,7 +343,11 @@ public class PatrimonioService {
     }
 
     private void validarResponsavel(Pedido p, Responsavel atual) {
-        boolean teraResponsavel = p.responsavel().presente() ? p.responsavel().valor() != null : atual != null;
+        if (p.colaboradorId().presente() && p.responsavel().presente()) {
+            throw new IllegalArgumentException("Use colaboradorId ou responsavel, não os dois");
+        }
+        boolean teraResponsavel = p.colaboradorId().presente() ? p.colaboradorId().valor() != null
+                : p.responsavel().presente() ? p.responsavel().valor() != null : atual != null;
         if (!teraResponsavel && (informado(p.responsavelDesde()) || informado(p.responsavelObservacao())
                 || informado(p.responsavelDocumento()) || informado(p.responsavelVinculo()))) {
             throw new IllegalArgumentException("Informe o responsável junto com a data, a observação, o documento ou o vínculo");
@@ -338,38 +358,49 @@ public class PatrimonioService {
         return c.presente() && c.valor() != null;
     }
 
+    /**
+     * O responsável aponta para um colaborador: colaboradorId, ou responsavel (texto), que acha o colaborador pelo nome
+     * (sem maiúsculas nem espaços sobrando, ativo primeiro) e o cria se não existir. Documento e vínculo são do
+     * colaborador: gravados nele, com a auditoria nele (o documento mascarado).
+     */
     private void salvarResponsavel(String itemtype, int id, Pedido p, Responsavel atual, String login) {
-        if (!p.responsavel().presente() && !p.responsavelDesde().presente() && !p.responsavelObservacao().presente()
-                && !p.responsavelDocumento().presente() && !p.responsavelVinculo().presente()) {
+        if (!p.colaboradorId().presente() && !p.responsavel().presente() && !p.responsavelDesde().presente()
+                && !p.responsavelObservacao().presente() && !p.responsavelDocumento().presente()
+                && !p.responsavelVinculo().presente()) {
             return;
         }
         Instant agora = clock.instant();
         List<Alteracao> auditoria = new ArrayList<>();
-        if (p.responsavel().presente() && p.responsavel().valor() == null) {
+        boolean remover = (p.colaboradorId().presente() && p.colaboradorId().valor() == null)
+                || (p.responsavel().presente() && p.responsavel().valor() == null);
+        if (remover) {
             if (atual != null) {
-                auditoria.add(new Alteracao(itemtype, id, "responsavel", atual.getNome(), null, login, agora));
+                auditoria.add(new Alteracao(itemtype, id, "responsavel", nomeDo(atual), null, login, agora));
                 if (atual.getDesde() != null) {
                     auditoria.add(new Alteracao(itemtype, id, "responsavelDesde", formatar(atual.getDesde()), null, login, agora));
                 }
                 if (atual.getObservacao() != null) {
                     auditoria.add(new Alteracao(itemtype, id, "responsavelObservacao", atual.getObservacao(), null, login, agora));
                 }
-                if (atual.getDocumento() != null) {
-                    auditoria.add(new Alteracao(itemtype, id, "responsavelDocumento",
-                            DocumentoFiscal.mascarar(atual.getDocumento()), null, login, agora));
-                }
-                if (atual.getVinculo() != null) {
-                    auditoria.add(new Alteracao(itemtype, id, "responsavelVinculo", atual.getVinculo().name(), null, login, agora));
-                }
                 responsaveis.delete(atual);
             }
             alteracoes.saveAll(auditoria);
             return;
         }
+        Colaborador colaborador;
+        if (p.colaboradorId().presente()) {
+            colaborador = colaboradores.findById(p.colaboradorId().valor()).orElseThrow();
+        } else if (p.responsavel().presente()) {
+            colaborador = porNomeOuNovo(p.responsavel().valor(), login, agora);
+        } else {
+            colaborador = atual.getColaboradorId() == null ? porNomeOuNovo(atual.getNomeLegado(), login, agora)
+                    : colaboradores.findById(atual.getColaboradorId()).orElseThrow();
+        }
         Responsavel r = atual != null ? atual : new Responsavel(itemtype, id, null, null, null, login, agora);
-        if (p.responsavel().presente() && !Objects.equals(r.getNome(), p.responsavel().valor())) {
-            auditoria.add(new Alteracao(itemtype, id, "responsavel", r.getNome(), p.responsavel().valor(), login, agora));
-            r.setNome(p.responsavel().valor());
+        if (!Objects.equals(r.getColaboradorId(), colaborador.getId())) {
+            auditoria.add(new Alteracao(itemtype, id, "responsavel", atual == null ? null : nomeDo(atual),
+                    colaborador.getNome(), login, agora));
+            r.setColaboradorId(colaborador.getId());
         }
         if (p.responsavelDesde().presente() && !Objects.equals(r.getDesde(), p.responsavelDesde().valor())) {
             auditoria.add(new Alteracao(itemtype, id, "responsavelDesde", formatar(r.getDesde()), formatar(p.responsavelDesde().valor()),
@@ -381,17 +412,25 @@ public class PatrimonioService {
                     login, agora));
             r.setObservacao(p.responsavelObservacao().valor());
         }
-        if (p.responsavelDocumento().presente() && !Objects.equals(r.getDocumento(), p.responsavelDocumento().valor())) {
+        List<Alteracao> doColaborador = new ArrayList<>();
+        int cid = Math.toIntExact(colaborador.getId());
+        if (p.responsavelDocumento().presente() && !Objects.equals(colaborador.getDocumento(), p.responsavelDocumento().valor())) {
             // na auditoria o documento vai mascarado, como na resposta
-            auditoria.add(new Alteracao(itemtype, id, "responsavelDocumento", DocumentoFiscal.mascarar(r.getDocumento()),
+            doColaborador.add(new Alteracao(ITEMTYPE_COLABORADOR, cid, "documento", DocumentoFiscal.mascarar(colaborador.getDocumento()),
                     DocumentoFiscal.mascarar(p.responsavelDocumento().valor()), login, agora));
-            r.setDocumento(p.responsavelDocumento().valor());
+            colaborador.setDocumento(p.responsavelDocumento().valor());
         }
-        if (p.responsavelVinculo().presente() && r.getVinculo() != p.responsavelVinculo().valor()) {
+        if (p.responsavelVinculo().presente() && colaborador.getVinculo() != p.responsavelVinculo().valor()) {
             Vinculo para = p.responsavelVinculo().valor();
-            auditoria.add(new Alteracao(itemtype, id, "responsavelVinculo", r.getVinculo() == null ? null : r.getVinculo().name(),
-                    para == null ? null : para.name(), login, agora));
-            r.setVinculo(para);
+            doColaborador.add(new Alteracao(ITEMTYPE_COLABORADOR, cid, "vinculo",
+                    colaborador.getVinculo() == null ? null : colaborador.getVinculo().name(), para == null ? null : para.name(),
+                    login, agora));
+            colaborador.setVinculo(para);
+        }
+        if (!doColaborador.isEmpty()) {
+            colaborador.setAlteradoEm(agora);
+            colaboradores.save(colaborador);
+            alteracoes.saveAll(doColaborador);
         }
         if (auditoria.isEmpty()) {
             return;
@@ -400,6 +439,25 @@ public class PatrimonioService {
         r.setAlteradoEm(agora);
         responsaveis.save(r);
         alteracoes.saveAll(auditoria);
+    }
+
+    private String nomeDo(Responsavel r) {
+        if (r.getColaboradorId() == null) return r.getNomeLegado();
+        return colaboradores.findById(r.getColaboradorId()).map(Colaborador::getNome).orElse(r.getNomeLegado());
+    }
+
+    /** Colaborador com esse nome (sem maiúsculas nem espaços sobrando; ativo primeiro, depois o menor id), ou um novo. */
+    Colaborador porNomeOuNovo(String nome, String login, Instant agora) {
+        String chave = MigracaoTi.chaveDoNome(nome);
+        return colaboradores.findAll().stream()
+                .filter(c -> MigracaoTi.chaveDoNome(c.getNome()).equals(chave))
+                .min(Comparator.comparing((Colaborador c) -> !c.isAtivo()).thenComparing(Colaborador::getId))
+                .orElseGet(() -> {
+                    Colaborador novo = colaboradores.save(new Colaborador(MigracaoTi.nomeLimpo(nome), agora));
+                    alteracoes.save(new Alteracao(ITEMTYPE_COLABORADOR, Math.toIntExact(novo.getId()), "cadastro", null,
+                            novo.getNome() + " (pelo editor de patrimônio)", login, agora));
+                    return novo;
+                });
     }
 
     // ---- Apoio ----
@@ -490,7 +548,7 @@ public class PatrimonioService {
                 new Campo<>(true, false));
     }
 
-    record Pedido(Campo<String> patrimonio, Campo<Integer> estadoId, Campo<String> responsavel,
+    record Pedido(Campo<String> patrimonio, Campo<Integer> estadoId, Campo<Long> colaboradorId, Campo<String> responsavel,
                   Campo<LocalDate> responsavelDesde, Campo<String> responsavelObservacao,
                   Campo<String> responsavelDocumento, Campo<Vinculo> responsavelVinculo, Campo<Aquisicao> aquisicao) {
 
@@ -514,7 +572,9 @@ public class PatrimonioService {
                             booleano(a, "garantiaVitalicia")));
                 }
             }
+            Campo<Integer> colaboradorId = inteiro(corpo, "colaboradorId", 1, Integer.MAX_VALUE);
             return new Pedido(texto(corpo, "patrimonio", 255), inteiro(corpo, "estadoId", 1, Integer.MAX_VALUE),
+                    new Campo<>(colaboradorId.presente(), colaboradorId.valor() == null ? null : colaboradorId.valor().longValue()),
                     texto(corpo, "responsavel", 120), data(corpo, "responsavelDesde"),
                     texto(corpo, "responsavelObservacao", 500), documento(corpo), vinculo(corpo), aquisicao);
         }

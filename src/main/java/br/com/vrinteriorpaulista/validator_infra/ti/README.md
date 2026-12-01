@@ -7,8 +7,11 @@ O portal grava no GLPI:
 - o patrimônio (`otherserial`), o estado e a aquisição (infocom e fornecedor);
 - os periféricos cadastrados à mão e a ligação deles aos computadores.
 
-No schema `ti` o portal guarda só o que o GLPI não tem: mesas, salas, responsável por item, a auditoria das
-alterações e o estado dos alertas já avisados no Discord.
+No schema `ti` o portal guarda só o que o GLPI não tem: mesas, departamentos, colaboradores, o responsável por
+item, os termos gerados, a auditoria das alterações e o estado dos alertas já avisados no Discord.
+
+O GLPI é alterado também no desligamento de um colaborador, quando os itens dele vão para o estoque: o estado
+deles passa a ser `app.ti.estado-estoque` (Estoque).
 
 Sem `GLPI_URL`, `GLPI_APP_TOKEN` e `GLPI_USER_TOKEN`, o módulo fica desligado e os endpoints respondem 503. Só os
 perfis ADMIN e DIRETORIA acessam o módulo.
@@ -69,7 +72,11 @@ Se a impressão sair deslocada, ajuste as margens em `app.ti.etiquetas.*` (em mm
 Os dados da empresa vêm de `EMPRESA_RAZAO_SOCIAL`, `EMPRESA_CNPJ`, `EMPRESA_ENDERECO`, `EMPRESA_CIDADE`,
 `EMPRESA_TELEFONE` e `EMPRESA_SITE` (`app.ti.empresa.*`). Campo vazio não aparece.
 
-Sem responsável ou sem o vínculo dele (CLT, PJ, ESTAGIO, OUTRO), a resposta é 400. Cada termo gerado fica na auditoria do item.
+Sem responsável ou sem o vínculo dele (CLT, PJ, ESTAGIO, OUTRO), a resposta é 400. Cada termo gerado fica na
+auditoria do item e no histórico de termos do colaborador (`ti.termo`, com os itens do termo).
+
+`GET /api/ti/colaboradores/{id}/termo.pdf` gera um termo só com todos os itens do colaborador: os dele e os
+periféricos ligados aos computadores dele. O termo mostra o departamento.
 
 O texto padrão está em `src/main/resources/relatorios/termo-texto.txt`. Para trocar sem gerar outra imagem, aponte
 `app.ti.termo.texto` para um arquivo fora do jar (`file:/app/termo-texto.txt`), que é lido a cada termo.
@@ -77,12 +84,51 @@ Placeholders: `{responsavel}`, `{documento_frase}` ("inscrito(a) no CPF sob o n�
 `{vinculo}` (por extenso), `{empresa}` (razão social), `{empresa_cnpj}` e `{empresa_endereco}`. Um placeholder
 desconhecido fica no PDF como texto, para o erro aparecer.
 
-## Responsável: documento e vínculo
+## Colaboradores
 
-O `PUT /api/ti/itens/{tipo}/{id}/patrimonio` aceita `responsavelDocumento` (CPF ou CNPJ, com ou sem pontuação,
-dígito verificador conferido; 400 se inválido) e `responsavelVinculo` (`CLT`, `PJ`, `ESTAGIO`, `OUTRO`). Ausente não
-muda, null apaga. No banco fica só com os dígitos; na API, no CSV e na auditoria sai mascarado
-(`***.456.789-**`, `**.345.678/0001-**`), com `documentoTipo` (CPF ou CNPJ).
+`ti.colaborador` guarda as pessoas: nome, cargo, departamento, e-mail, telefone, WhatsApp, ramal, vínculo
+(`CLT`, `PJ`, `ESTAGIO`, `OUTRO`), documento (CPF ou CNPJ, dígito verificador conferido, só os dígitos no banco),
+início, ativo, data de desligamento e observação. `ti.responsavel` aponta para o colaborador (`colaborador_id`) e
+mantém `desde` e `observacao` por item.
+
+Na subida, a migração cria um colaborador para cada nome distinto de `ti.responsavel` (sem diferença de maiúsculas
+e espaços), com o documento e o vínculo que estavam lá. A coluna `nome` antiga fica, só para leitura, nesta versão.
+
+O documento sai sempre mascarado (`***.456.789-**`, `**.345.678/0001-**`), com `documentoTipo`; o completo só
+aparece no termo. As mudanças de cadastro ficam na auditoria (`itemtype` `Colaborador`), com o documento mascarado.
+
+No editor de patrimônio, `colaboradorId` escolhe o colaborador. O texto `responsavel` continua aceito: se não houver
+colaborador com esse nome, ele é criado. `responsavelDocumento` e `responsavelVinculo` são gravados no colaborador.
+
+`DELETE /api/ti/colaboradores/{id}` só apaga quem não tem itens (409 "Devolva ou transfira os N itens antes").
+`POST /api/ti/colaboradores/{id}/desligar` com `{ "data": "2026-12-01", "destinoItens": "ESTOQUE" | colaboradorId }`
+marca o colaborador como desligado e transfere os itens para outro colaborador ativo ou libera para o estoque (sem
+responsável e com o estado Estoque no GLPI). Cada passo vai para a auditoria. Se o GLPI falhar no meio, o
+colaborador continua ativo, com os itens que faltam, para tentar de novo.
+
+## Departamentos
+
+As salas da 1.13 viraram departamentos (`/api/ti/departamentos`; `/api/ti/salas` responde igual nesta versão).
+Na primeira subida sem departamentos, o portal cria Suporte, Implantação, Comercial, Diretoria e Estagiários (3 em
+cima, 2 embaixo, ocupando a planta). Isso acontece uma vez só (`ti.parametro`): apagados, eles não voltam.
+
+O departamento de um item, nesta ordem:
+1. o departamento do colaborador responsável (`origem: COLABORADOR`);
+2. o definido no item com `PUT /api/ti/itens/{tipo}/{id}/departamento` (`ti.item_departamento`, `origem: ITEM`);
+3. sem departamento (`departamento` ausente; "Sem departamento" no CSV e no resumo).
+
+Periférico ligado a um computador segue o computador. O PUT no item responde 409 quando o departamento vem do
+colaborador ("O departamento vem do colaborador X; mude no cadastro dele") ou do computador.
+
+## Ficha: volumes, processador e softwares
+
+- `discos` traz só os volumes monitorados (com letra, a partir de 2 GB) e os da nuvem; recuperação, DELLSUPPORT e
+  partições sem letra vão para `discosSistema`.
+- `hardware.processador.modeloCurto`: "Intel(R) Core(TM) i5-8265U CPU @ 1.60GHz" vira "Core i5-8265U".
+- Grupos de software (`app.ti.softwares-grupos`): runtimes, redistribuíveis, SDKs, KBs, WebView e afins vão para
+  `Componentes`, ocultos por padrão; categoria de sistema ou atualização também. `Desenvolvimento` só com as
+  ferramentas (IntelliJ, VS Code, Visual Studio, Git, Docker Desktop, Node.js, Python, JDK, Postman, Android Studio).
+- `contagemPorGrupo` não conta Componentes nem Drivers; `gruposQueImportam` dá a ordem da tela.
 
 ## Notebook coletado na dock
 

@@ -11,15 +11,16 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 /**
- * Sala da planta do escritório: retângulo em % da planta, como as mesas. A sala de um computador não é guardada:
- * é a sala cujo retângulo contém a mesa dele.
+ * Departamento (até a 1.13, "sala"; a tabela ti.sala foi renomeada na MigracaoTi). Continua com o retângulo em % da
+ * planta, para o desenho do escritório. O departamento de um bem não vem mais da mesa: vem do colaborador
+ * responsável ou, sem ele, do próprio item (ti.item_departamento).
  */
 @Entity
-@Table(name = "sala", schema = "ti")
+@Table(name = "departamento", schema = "ti")
 @Getter
 @Setter
 @NoArgsConstructor
-public class Sala {
+public class Departamento {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -44,11 +45,12 @@ public class Sala {
     @Column(length = 7)
     private String cor;
 
-    public boolean contem(double px, double py) {
-        return px >= x && px <= x + largura && py >= y && py <= y + altura;
-    }
-
-    public double area() {
-        return largura * altura;
+    public Departamento(String nome, double x, double y, double largura, double altura, String cor) {
+        this.nome = nome;
+        this.x = x;
+        this.y = y;
+        this.largura = largura;
+        this.altura = altura;
+        this.cor = cor;
     }
 }

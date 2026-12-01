@@ -8,11 +8,11 @@ import br.com.vrinteriorpaulista.validator_infra.ti.dto.ItemCadastroGlpi;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.ListaEquipamentosResponse;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.MesaDto;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.ResumoTiResponse;
-import br.com.vrinteriorpaulista.validator_infra.ti.dto.SalaDto;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.DepartamentoDto;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.VisaoGeralSoftwaresResponse;
 import br.com.vrinteriorpaulista.validator_infra.ti.service.MapaService;
 import br.com.vrinteriorpaulista.validator_infra.ti.service.PatrimonioService;
-import br.com.vrinteriorpaulista.validator_infra.ti.service.SalaService;
+import br.com.vrinteriorpaulista.validator_infra.ti.service.DepartamentoService;
 import br.com.vrinteriorpaulista.validator_infra.ti.service.TiService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -41,19 +41,19 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/ti")
 @PreAuthorize("hasRole('ADMIN')")
-@Tag(name = "TI Interna", description = "Inventário e patrimônio dos PCs da empresa (GLPI), mapa das mesas e salas")
+@Tag(name = "TI Interna", description = "Inventário e patrimônio dos PCs da empresa (GLPI), mapa das mesas e departamentos")
 public class TiController {
 
     private final TiService service;
     private final MapaService mapaService;
-    private final SalaService salaService;
+    private final DepartamentoService departamentoService;
     private final PatrimonioService patrimonioService;
 
-    public TiController(TiService service, MapaService mapaService, SalaService salaService,
+    public TiController(TiService service, MapaService mapaService, DepartamentoService departamentoService,
                         PatrimonioService patrimonioService) {
         this.service = service;
         this.mapaService = mapaService;
-        this.salaService = salaService;
+        this.departamentoService = departamentoService;
         this.patrimonioService = patrimonioService;
     }
 
@@ -137,32 +137,34 @@ public class TiController {
         return mapaService.salvar(mesas);
     }
 
-    @Operation(summary = "Salas da planta (% da planta, como as mesas)")
-    @GetMapping("/salas")
-    public List<SalaDto> salas() {
-        return salaService.listar();
+    @Operation(summary = "Departamentos (até a 1.13, salas), com o retângulo na planta em %",
+            description = "/api/ti/salas continua respondendo igual nesta versão (alias); sai na próxima.")
+    @GetMapping({"/departamentos", "/salas"})
+    public List<DepartamentoDto> departamentos() {
+        return departamentoService.listar();
     }
 
-    @GetMapping("/salas/{id}")
-    public SalaDto sala(@PathVariable long id) {
-        return salaService.buscar(id);
+    @GetMapping({"/departamentos/{id}", "/salas/{id}"})
+    public DepartamentoDto departamento(@PathVariable long id) {
+        return departamentoService.buscar(id);
     }
 
-    @PostMapping("/salas")
+    @PostMapping({"/departamentos", "/salas"})
     @ResponseStatus(HttpStatus.CREATED)
-    public SalaDto criarSala(@RequestBody @Valid SalaDto sala) {
-        return salaService.criar(sala);
+    public DepartamentoDto criarDepartamento(@RequestBody @Valid DepartamentoDto departamento) {
+        return departamentoService.criar(departamento);
     }
 
-    @PutMapping("/salas/{id}")
-    public SalaDto atualizarSala(@PathVariable long id, @RequestBody @Valid SalaDto sala) {
-        return salaService.atualizar(id, sala);
+    @PutMapping({"/departamentos/{id}", "/salas/{id}"})
+    public DepartamentoDto atualizarDepartamento(@PathVariable long id, @RequestBody @Valid DepartamentoDto departamento) {
+        return departamentoService.atualizar(id, departamento);
     }
 
-    @Operation(summary = "Apaga a sala", description = "As mesas ficam onde estão, só que sem sala.")
-    @DeleteMapping("/salas/{id}")
+    @Operation(summary = "Apaga o departamento",
+            description = "Os colaboradores dele ficam sem departamento e o departamento definido nos itens é apagado.")
+    @DeleteMapping({"/departamentos/{id}", "/salas/{id}"})
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void apagarSala(@PathVariable long id) {
-        salaService.apagar(id);
+    public void apagarDepartamento(@PathVariable long id) {
+        departamentoService.apagar(id);
     }
 }

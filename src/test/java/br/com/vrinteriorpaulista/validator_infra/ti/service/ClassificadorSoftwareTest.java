@@ -14,8 +14,14 @@ class ClassificadorSoftwareTest {
 
     @Test
     void gruposNaOrdemDaConfiguracaoComOutrosPorUltimo() {
-        assertThat(padrao.nomesDosGrupos()).containsExactly("Office", "Navegadores", "Acesso remoto", "VR Software",
-                "Desenvolvimento", "Banco de dados", "Segurança", "Drivers e componentes", "Outros");
+        assertThat(padrao.nomesDosGrupos()).containsExactly("VR Software", "Office", "Navegadores", "Acesso remoto",
+                "Banco de dados", "Segurança", "Desenvolvimento", "Drivers", "Componentes", "Outros");
+        // os que aparecem na ficha e na contagem, nessa ordem
+        assertThat(padrao.gruposQueImportam()).containsExactly("VR Software", "Office", "Navegadores", "Acesso remoto",
+                "Banco de dados", "Segurança", "Desenvolvimento");
+        assertThat(ClassificadorSoftware.importa("Drivers")).isFalse();
+        assertThat(ClassificadorSoftware.importa("Componentes")).isFalse();
+        assertThat(ClassificadorSoftware.importa("Outros")).isTrue();
     }
 
     @Test
@@ -29,21 +35,21 @@ class ClassificadorSoftwareTest {
         assertThat(padrao.grupo("pgAdmin 4", null)).isEqualTo("Banco de dados");
         assertThat(padrao.grupo("Docker Desktop", null)).isEqualTo("Desenvolvimento");
         assertThat(padrao.grupo("Kaspersky Endpoint Security", null)).isEqualTo("Segurança");
-        assertThat(padrao.grupo("Realtek Audio Driver", null)).isEqualTo("Drivers e componentes");
+        assertThat(padrao.grupo("Realtek Audio Driver", null)).isEqualTo("Drivers");
         assertThat(padrao.grupo("WhatsApp", "store")).isEqualTo("Outros");
     }
 
     @Test
     void padraoCasaSoNoComecoDaPalavra() {
         // "VR" não casa dentro de "Driver", "Git" não casa dentro de "Digital"
-        assertThat(padrao.grupo("Printer Driver", null)).isEqualTo("Drivers e componentes");
+        assertThat(padrao.grupo("Printer Driver", null)).isEqualTo("Componentes");
         assertThat(padrao.grupo("Digital Editions", null)).isEqualTo("Outros");
     }
 
     @Test
     void padraoMaisLongoGanha() {
-        // "Microsoft Edge WebView2" (Drivers) é mais específico que "Microsoft Edge" (Navegadores)
-        assertThat(padrao.grupo("Microsoft Edge WebView2 Runtime", null)).isEqualTo("Drivers e componentes");
+        // "Microsoft Edge WebView" (Componentes) é mais específico que "Microsoft Edge" (Navegadores)
+        assertThat(padrao.grupo("Microsoft Edge WebView2 Runtime", null)).isEqualTo("Componentes");
         assertThat(padrao.grupo("Microsoft Edge", null)).isEqualTo("Navegadores");
         // "IntelliJ" ganha de "Intel"; "OpenVPN" ganha de "AMD" em "amd64"
         assertThat(padrao.grupo("IntelliJ IDEA Community Edition 2025.1", null)).isEqualTo("Desenvolvimento");
@@ -57,11 +63,68 @@ class ClassificadorSoftwareTest {
     }
 
     @Test
-    void componentesDoSistemaSemPadraoVaoParaDrivers() {
-        assertThat(padrao.grupo("Microsoft.UI.Xaml.2.8", "system_component")).isEqualTo("Drivers e componentes");
-        assertThat(padrao.grupo("KB5054156", "update")).isEqualTo("Drivers e componentes");
+    void componentesDoSistemaVaoParaComponentes() {
+        assertThat(padrao.grupo("Microsoft.UI.Xaml.2.8", "system_component")).isEqualTo("Componentes");
+        assertThat(padrao.grupo("KB5054156", "update")).isEqualTo("Componentes");
+        // categoria de sistema vence o nome: o interpretador do Python é componente, o instalador avulso não
+        assertThat(padrao.grupo("Python 3.13.3 Core Interpreter (64-bit)", "system_component")).isEqualTo("Componentes");
+        assertThat(padrao.grupo("Python 3.13.3 (64-bit)", "application")).isEqualTo("Desenvolvimento");
         // sem o grupo configurado, vão para Outros
         assertThat(new ClassificadorSoftware("Office=Office").grupo("KB5054156", "update")).isEqualTo("Outros");
+    }
+
+    @Test
+    void runtimesERedistribuiveisSaoComponentesComOsNomesDaAmostra() {
+        for (String nome : new String[]{
+                "Microsoft Visual C++ 2013 Redistributable (x64) - 12.0.40664",
+                "Microsoft Visual C++ v14 Redistributable (x86) - 14.50.35719",
+                "Microsoft Visual C++ 2015 UWP Desktop Runtime Package",
+                "Microsoft Windows Desktop Runtime 10.0.11 (x64)",
+                "Microsoft ASP.NET Core 7.0.7 - Shared Framework (x64)",
+                "Microsoft .Net Native Framework Package 1.7",
+                "Windows Software Development Kit - Windows 10.0.26100.3916",
+                "Windows SDK AddOn",
+                "Java 8 Update 111 (64-bit)",
+                "Update for x64-based Windows Systems (KB5001716)",
+                "Update for (KB2504637)",
+                "Microsoft Edge Update",
+                "Microsoft Update Health Tools",
+                "Microsoft Visual Studio Installer",
+                "Ferramentas de Build do Visual Studio 2019",
+                "MSI to redistribute MS VS2010 CRT libraries",
+                "Microsoft System CLR Types para SQL Server 2019",
+                "Microsoft Windows Application Compatibility Fix Database",
+                "Parsec Virtual Display Driver",
+                "WindowsAppRuntime.1.8",
+                "vs_CoreEditorFonts",
+                "Microsoft UI Xaml 2.8",
+                "DirectX End-User Runtime",
+                "Microsoft Office Click-to-Run Extensibility Component",
+                "Intel(R) Management Engine Firmware"}) {
+            assertThat(padrao.grupo(nome, "application")).as(nome).isEqualTo("Componentes");
+        }
+    }
+
+    @Test
+    void desenvolvimentoSoComAsFerramentasDeVerdade() {
+        for (String nome : new String[]{
+                "IntelliJ IDEA Community Edition 2025.1.1.1",
+                "Visual Studio Code",
+                "Visual Studio Community 2022",
+                "Git",
+                "Docker Desktop",
+                "Node.js",
+                "Python Launcher",
+                "Java(TM) SE Development Kit 17.0.12 (64-bit)",
+                "Java SE Development Kit 8 Update 111 (64-bit)",
+                "Postman x64 11.40.4",
+                "Android Studio"}) {
+            assertThat(padrao.grupo(nome, "application")).as(nome).isEqualTo("Desenvolvimento");
+        }
+        // fora da lista: ficam em Outros
+        assertThat(padrao.grupo("Go Programming Language amd64 go1.26.5", "application")).isEqualTo("Outros");
+        assertThat(padrao.grupo("NetBeans IDE 8.2", "application")).isEqualTo("Outros");
+        assertThat(padrao.grupo("PuTTY release 0.83 (64-bit)", "application")).isEqualTo("Outros");
     }
 
     @Test

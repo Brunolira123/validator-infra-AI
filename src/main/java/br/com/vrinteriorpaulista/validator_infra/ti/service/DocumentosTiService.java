@@ -4,10 +4,15 @@ import br.com.vrinteriorpaulista.validator_infra.entity.Usuario;
 import br.com.vrinteriorpaulista.validator_infra.service.UsuarioLogadoService;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.TipoItem;
 import br.com.vrinteriorpaulista.validator_infra.ti.entity.Alteracao;
+import br.com.vrinteriorpaulista.validator_infra.ti.entity.Colaborador;
+import br.com.vrinteriorpaulista.validator_infra.ti.entity.Termo;
+import br.com.vrinteriorpaulista.validator_infra.ti.entity.Vinculo;
 import br.com.vrinteriorpaulista.validator_infra.ti.relatorio.EtiquetasPdf;
 import br.com.vrinteriorpaulista.validator_infra.ti.relatorio.TermoPdf;
 import br.com.vrinteriorpaulista.validator_infra.ti.repository.AlteracaoRepository;
+import br.com.vrinteriorpaulista.validator_infra.ti.repository.TermoRepository;
 import br.com.vrinteriorpaulista.validator_infra.ti.service.MapeadorItens.ItemGlpi;
+import br.com.vrinteriorpaulista.validator_infra.ti.service.VinculosTi.Dono;
 import br.com.vrinteriorpaulista.validator_infra.ti.service.ParqueService.Bem;
 import br.com.vrinteriorpaulista.validator_infra.ti.service.ParqueService.Parque;
 import org.springframework.beans.factory.annotation.Value;
@@ -39,17 +44,20 @@ public class DocumentosTiService {
     private final EtiquetasPdf etiquetas;
     private final TermoPdf termo;
     private final AlteracaoRepository alteracoes;
+    private final TermoRepository termos;
     private final UsuarioLogadoService usuarioLogado;
     private final String portalUrl;
     private final Clock clock;
 
     public DocumentosTiService(ParqueService parque, EtiquetasPdf etiquetas, TermoPdf termo, AlteracaoRepository alteracoes,
-                               UsuarioLogadoService usuarioLogado, @Value("${app.portal-url:http://localhost}") String portalUrl,
+                               TermoRepository termos, UsuarioLogadoService usuarioLogado,
+                               @Value("${app.portal-url:http://localhost}") String portalUrl,
                                @Value("${app.ti.fuso:America/Sao_Paulo}") String fuso) {
         this.parque = parque;
         this.etiquetas = etiquetas;
         this.termo = termo;
         this.alteracoes = alteracoes;
+        this.termos = termos;
         this.usuarioLogado = usuarioLogado;
         // PORTAL_URL vazio no compose chega aqui como "": o QR precisa de um endereço absoluto
         this.portalUrl = portalUrl.isBlank() ? "http://localhost" : portalUrl.trim().replaceAll("/+$", "");
@@ -61,10 +69,10 @@ public class DocumentosTiService {
     /**
      * @param itens lista "tipo:id" (computador:1,periferico:5); ou todos=true com os filtros da tela Patrimônio
      */
-    public byte[] etiquetas(String itens, boolean todos, String sala, String tipo) {
+    public byte[] etiquetas(String itens, boolean todos, String departamento, String tipo) {
         List<Bem> bens;
         if (todos) {
-            bens = parque.bensDoPatrimonio(parque.carregar(), new ParqueService.Filtro(tipo, sala, null, null));
+            bens = parque.bensDoPatrimonio(parque.carregar(), new ParqueService.Filtro(tipo, departamento, null, null));
         } else {
             if (itens == null || itens.isBlank()) {
                 throw new IllegalArgumentException("Informe itens (ex.: computador:1,periferico:5) ou todos=true");
@@ -112,19 +120,44 @@ public class DocumentosTiService {
 
     // ---- Termo ----
 
+    /** Termo de um bem (num computador, com os periféricos ligados a ele), com os dados do colaborador responsável. */
     public byte[] termo(TipoItem tipo, int id) {
         Parque p = parque.carregar();
         Bem bem = p.bem(tipo, id);
         if (bem.responsavel() == null) {
             throw new IllegalArgumentException("Defina o responsável antes de gerar o termo");
         }
-        if (bem.responsavel().getVinculo() == null) {
-            throw new IllegalArgumentException("Defina o vínculo do responsável (CLT, PJ…) antes de gerar o termo");
-        }
         List<Bem> bens = new ArrayList<>();
         bens.add(bem);
         if (tipo == TipoItem.COMPUTADOR) {
             bens.addAll(parque.ligadosAo(p, id));
+        }
+        Dono dono = bem.responsavel();
+        byte[] pdf = gerar(dono.nome(), dono.documento(), dono.vinculo(),
+                bem.departamento() != null ? bem.departamento().nome() : null, bem.item().nome(), bens,
+                Termo.Escopo.ITEM, dono.colaboradorId(), tipo.itemtype(), id);
+        alteracoes.save(new Alteracao(tipo.itemtype(), id, "termo", null, "termo gerado por " + quem(), usuarioLogado.usuario().getLogin(),
+                clock.instant()));
+        return pdf;
+    }
+
+    /** Termo do colaborador com todos os bens dele (os próprios e os periféricos herdados dos computadores dele). */
+    public byte[] termoDoColaborador(Colaborador c, String departamento, List<Bem> bens) {
+        if (bens.isEmpty()) {
+            throw new IllegalArgumentException("O colaborador não tem itens sob responsabilidade");
+        }
+        byte[] pdf = gerar(c.getNome(), c.getDocumento(), c.getVinculo(), departamento,
+                bens.size() + (bens.size() == 1 ? " item" : " itens"), bens, Termo.Escopo.COLABORADOR, c.getId(), null, null);
+        alteracoes.save(new Alteracao(PatrimonioService.ITEMTYPE_COLABORADOR, Math.toIntExact(c.getId()), "termo", null,
+                "termo gerado por " + quem() + " (" + bens.size() + (bens.size() == 1 ? " item)" : " itens)"),
+                usuarioLogado.usuario().getLogin(), clock.instant()));
+        return pdf;
+    }
+
+    private byte[] gerar(String nome, String documento, Vinculo vinculo, String departamento, String equipamento,
+                         List<Bem> bens, Termo.Escopo escopo, Long colaboradorId, String itemtype, Integer glpiId) {
+        if (vinculo == null) {
+            throw new IllegalArgumentException("Defina o vínculo do responsável (CLT, PJ…) antes de gerar o termo");
         }
         List<TermoPdf.Linha> linhas = bens.stream().map(DocumentosTiService::linha).toList();
         List<BigDecimal> valores = bens.stream().map(b -> b.aquisicao() != null ? b.aquisicao().valor() : null)
@@ -132,14 +165,31 @@ public class DocumentosTiService {
         String total = valores.isEmpty() ? null : reais(valores.stream().reduce(BigDecimal.ZERO, BigDecimal::add));
 
         // o documento completo só aparece aqui, no PDF do termo
-        byte[] pdf = termo.gerar(new TermoPdf.Dados(bem.responsavel().getNome(), bem.responsavel().getDocumento(),
-                bem.responsavel().getVinculo(), bem.item().nome(), LocalDate.now(clock), linhas, total));
+        byte[] pdf = termo.gerar(new TermoPdf.Dados(nome, documento, vinculo, departamento, equipamento,
+                LocalDate.now(clock), linhas, total));
 
         Usuario u = usuarioLogado.usuario();
-        String quem = u.getNome() != null && !u.getNome().isBlank() ? u.getNome() : u.getLogin();
-        alteracoes.save(new Alteracao(tipo.itemtype(), id, "termo", null, "termo gerado por " + quem, u.getLogin(),
-                clock.instant()));
+        Termo t = new Termo();
+        t.setColaboradorId(colaboradorId);
+        t.setColaboradorNome(nome == null ? "?" : nome);
+        t.setEscopo(escopo);
+        t.setItemtype(itemtype);
+        t.setGlpiId(glpiId);
+        t.setGeradoEm(clock.instant());
+        t.setGeradoPor(u.getLogin());
+        t.setGeradoPorNome(u.getNome());
+        for (Bem b : bens) {
+            ItemGlpi i = b.item();
+            t.getItens().add(new Termo.Item(i.tipoItem().itemtype(), i.id(), i.nome(), i.tipo(), i.patrimonio(),
+                    b.aquisicao() != null ? b.aquisicao().valor() : null));
+        }
+        termos.save(t);
         return pdf;
+    }
+
+    private String quem() {
+        Usuario u = usuarioLogado.usuario();
+        return u.getNome() != null && !u.getNome().isBlank() ? u.getNome() : u.getLogin();
     }
 
     static TermoPdf.Linha linha(Bem b) {

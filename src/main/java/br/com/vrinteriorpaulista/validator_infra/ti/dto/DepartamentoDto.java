@@ -8,12 +8,12 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 /**
- * Sala da planta, em % da planta como as mesas: (x, y) é o canto superior esquerdo.
+ * Departamento (até a 1.13, sala), com o retângulo em % da planta como as mesas: (x, y) é o canto superior esquerdo.
  *
  * @param id  ignorado no POST e no PUT
  * @param cor hexadecimal #RRGGBB; opcional
  */
-public record SalaDto(
+public record DepartamentoDto(
         Long id,
         @NotBlank @Size(max = 80) String nome,
         @NotNull @DecimalMin("0") @DecimalMax("100") Double x,

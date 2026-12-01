@@ -33,6 +33,7 @@ class TiSemConfiguracaoIntegrationTest {
         for (String caminho : new String[]{"/api/ti/equipamentos", "/api/ti/equipamentos/1", "/api/ti/alertas",
                 "/api/ti/softwares?busca=anydesk", "/api/ti/softwares/visao-geral", "/api/ti/resumo", "/api/ti/estados",
                 "/api/ti/fornecedores", "/api/ti/equipamentos/1/alteracoes", "/api/ti/salas", "/api/ti/salas/1",
+                "/api/ti/departamentos", "/api/ti/colaboradores", "/api/ti/colaboradores/1",
                 "/api/ti/mapa", "/api/ti/perifericos", "/api/ti/patrimonio", "/api/ti/etiquetas.pdf?todos=true",
                 "/api/ti/etiquetas.pdf?itens=computador:1", "/api/ti/itens/computador/1/termo.pdf"}) {
             mockMvc.perform(get(caminho).header(HttpHeaders.AUTHORIZATION, admin))

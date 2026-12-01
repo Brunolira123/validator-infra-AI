@@ -15,10 +15,15 @@ public final class DocumentoFiscal {
      * @throws IllegalArgumentException (400) se não for um CPF ou CNPJ com dígitos verificadores válidos
      */
     public static String normalizar(String valor) {
+        return normalizar(valor, "responsavelDocumento");
+    }
+
+    /** @param campo nome do campo na mensagem de erro */
+    public static String normalizar(String valor, String campo) {
         String d = valor == null ? "" : valor.replaceAll("[.\\-/\\s]", "");
         boolean valido = d.matches("\\d+") && (d.length() == 11 ? cpfValido(d) : d.length() == 14 && cnpjValido(d));
         if (!valido) {
-            throw new IllegalArgumentException("responsavelDocumento inválido: informe um CPF (11 dígitos) ou um CNPJ "
+            throw new IllegalArgumentException(campo + " inválido: informe um CPF (11 dígitos) ou um CNPJ "
                     + "(14 dígitos) com os dígitos verificadores corretos");
         }
         return d;

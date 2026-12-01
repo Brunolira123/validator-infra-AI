@@ -15,8 +15,14 @@ import java.util.Map;
  *
  * @param estadoId         id do estado no GLPI (para o formulário de patrimônio); null sem estado
  * @param softwaresOcultos quantos softwares das categorias de sistema ficaram fora (0 com incluirSistema=true)
+ * @param discos           volumes monitorados (entram no alerta de disco cheio) e unidades de nuvem
+ * @param discosSistema    os outros: recuperação, DELLSUPPORT, partições sem letra e volumes com menos de 2 GB
+ * @param softwaresOcultos quantos softwares ficaram fora (categorias de sistema e o grupo Componentes); 0 com
+ *                         incluirSistema=true
  * @param contagemPorGrupo softwares visíveis por grupo, na ordem de app.ti.softwares-grupos, Outros por último;
- *                         só grupos com algum software
+ *                         só grupos com algum software, sem Componentes e sem Drivers
+ * @param gruposQueImportam os grupos dos "softwares que importam", na ordem de exibição: VR Software, Office,
+ *                         Navegadores, Acesso remoto, Banco de dados, Segurança, Desenvolvimento
  * @param historico        até 20 eventos, do mais novo para o mais antigo: histórico do GLPI e alterações feitas
  *                         pelo portal numa linha do tempo só
  * @param perifericos      periféricos, monitores e impressoras ligados ao computador (_connections), sem o ruído do
@@ -31,6 +37,7 @@ public record FichaEquipamentoResponse(
         Integer estadoId,
         Hardware hardware,
         List<Volume> discos,
+        List<Volume> discosSistema,
         SistemaOperacional sistemaOperacional,
         List<Antivirus> antivirus,
         List<InterfaceRede> rede,
@@ -38,6 +45,7 @@ public record FichaEquipamentoResponse(
         List<Software> softwares,
         int softwaresOcultos,
         Map<String, Integer> contagemPorGrupo,
+        List<String> gruposQueImportam,
         List<EventoHistorico> historico,
         List<PerifericoDto> perifericos,
         int perifericosOcultos
@@ -51,7 +59,12 @@ public record FichaEquipamentoResponse(
     public record Hardware(Processador processador, Memoria memoria, List<DiscoFisico> discosFisicos, Bateria bateria,
                            List<PlacaVideo> placasVideo, Firmware firmware, List<Monitor> monitores) {}
 
-    public record Processador(String modelo, Integer nucleos, Integer frequenciaMhz) {}
+    /**
+     * @param modelo      como o GLPI grava, ex.: "Intel(R) Core(TM) i5-8265U CPU @ 1.60GHz"
+     * @param modeloCurto sem fabricante, (R), (TM), "CPU", "Processor" e a frequência, ex.: "Core i5-8265U",
+     *                    "Ryzen 5 5500U"
+     */
+    public record Processador(String modelo, String modeloCurto, Integer nucleos, Integer frequenciaMhz) {}
 
     public record Memoria(Integer totalMb, List<PenteMemoria> pentes) {}
 
@@ -76,9 +89,9 @@ public record FichaEquipamentoResponse(
     /**
      * Volume (partição), tamanhos em MB. Volumes com 0 MB não vêm.
      *
-     * @param monitorado false para partições sem letra/ponto de montagem real (recuperação, OEM), sistemas de
-     *                   arquivos virtuais e unidades de nuvem: aparecem na ficha, mas não entram no discoUsoPct
-     *                   nem no alerta
+     * @param monitorado false para partições sem letra/ponto de montagem real (recuperação, OEM), volumes com menos
+     *                   de 2 GB, sistemas de arquivos virtuais e unidades de nuvem: não entram no discoUsoPct nem no
+     *                   alerta. Na ficha, os não monitorados que não são nuvem vão para discosSistema
      * @param nuvem      unidade do Google Drive (o espaço mostrado é o do disco local que guarda o cache)
      */
     public record Volume(String nome, String pontoMontagem, String sistemaArquivos, Long totalMb, Long livreMb,

@@ -56,9 +56,17 @@ public class TermoPdf {
     /**
      * @param documento CPF ou CNPJ só com dígitos, ou null
      * @param vinculo   obrigatório para gerar (DocumentosTiService confere antes)
+     * @param departamento do bem (ou do colaborador, no termo dele); null imprime "Sem departamento"
+     * @param equipamento o item, ou "N itens" no termo do colaborador
      */
-    public record Dados(String responsavel, String documento, Vinculo vinculo, String equipamento, LocalDate data,
-                        List<Linha> linhas, String valorTotal) {}
+    public record Dados(String responsavel, String documento, Vinculo vinculo, String departamento, String equipamento,
+                        LocalDate data, List<Linha> linhas, String valorTotal) {
+
+        public Dados(String responsavel, String documento, Vinculo vinculo, String equipamento, LocalDate data,
+                     List<Linha> linhas, String valorTotal) {
+            this(responsavel, documento, vinculo, null, equipamento, data, linhas, valorTotal);
+        }
+    }
 
     /**
      * Dados da empresa (app.ti.empresa e app.ti.empresa.*). Vazio vale como ausente.
@@ -120,6 +128,7 @@ public class TermoPdf {
         Map<String, Object> p = new HashMap<>();
         p.put("TIMBRADO", TIMBRADO);
         p.put("RESPONSAVEL", dados.responsavel());
+        p.put("DEPARTAMENTO", dados.departamento());
         p.put("EQUIPAMENTO", dados.equipamento());
         p.put("EMITIDO_EM", dados.data().format(DateTimeFormatter.ofPattern("dd/MM/yyyy")));
         p.put("TEXTO", texto(dados));

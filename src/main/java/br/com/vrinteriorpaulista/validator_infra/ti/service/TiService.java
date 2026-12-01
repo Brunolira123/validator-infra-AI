@@ -12,23 +12,25 @@ import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse.Aquisicao;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.FichaEquipamentoResponse.Software;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.ListaEquipamentosResponse;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.DepartamentoResumo;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.ResponsavelDto;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.ResumoTiResponse;
-import br.com.vrinteriorpaulista.validator_infra.ti.dto.SalaResumo;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.StatusEquipamento;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.TipoAlerta;
+import br.com.vrinteriorpaulista.validator_infra.ti.dto.TipoItem;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.VisaoGeralSoftwaresResponse;
 import br.com.vrinteriorpaulista.validator_infra.ti.entity.Alteracao;
-import br.com.vrinteriorpaulista.validator_infra.ti.entity.Mesa;
-import br.com.vrinteriorpaulista.validator_infra.ti.entity.Responsavel;
-import br.com.vrinteriorpaulista.validator_infra.ti.entity.Sala;
+import br.com.vrinteriorpaulista.validator_infra.ti.entity.Departamento;
+import br.com.vrinteriorpaulista.validator_infra.ti.entity.ResponsavelId;
 import br.com.vrinteriorpaulista.validator_infra.ti.glpi.DadoGlpi;
 import br.com.vrinteriorpaulista.validator_infra.ti.glpi.FichaGlpi;
 import br.com.vrinteriorpaulista.validator_infra.ti.glpi.GlpiClient;
 import br.com.vrinteriorpaulista.validator_infra.ti.repository.AlteracaoRepository;
-import br.com.vrinteriorpaulista.validator_infra.ti.repository.MesaRepository;
-import br.com.vrinteriorpaulista.validator_infra.ti.repository.ResponsavelRepository;
-import br.com.vrinteriorpaulista.validator_infra.ti.repository.SalaRepository;
+import br.com.vrinteriorpaulista.validator_infra.ti.repository.DepartamentoRepository;
+import br.com.vrinteriorpaulista.validator_infra.ti.service.ParqueService.Bem;
+import br.com.vrinteriorpaulista.validator_infra.ti.service.ParqueService.Parque;
+import br.com.vrinteriorpaulista.validator_infra.ti.service.VinculosTi.Dono;
+import br.com.vrinteriorpaulista.validator_infra.ti.service.VinculosTi.Retrato;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
@@ -76,24 +78,22 @@ public class TiService {
     private final GlpiClient glpi;
     private final MapeadorGlpi mapeador;
     private final RegrasAlerta regras;
-    private final ResponsavelRepository responsaveis;
-    private final MesaRepository mesas;
-    private final SalaRepository salas;
+    private final VinculosTi vinculos;
+    private final DepartamentoRepository departamentos;
     private final AlteracaoRepository alteracoes;
     private final ParqueService parque;
     private final int garantiaDias;
     private final Clock clock;
 
-    public TiService(GlpiClient glpi, MapeadorGlpi mapeador, RegrasAlerta regras, ResponsavelRepository responsaveis,
-                     MesaRepository mesas, SalaRepository salas, AlteracaoRepository alteracoes, ParqueService parque,
+    public TiService(GlpiClient glpi, MapeadorGlpi mapeador, RegrasAlerta regras, VinculosTi vinculos,
+                     DepartamentoRepository departamentos, AlteracaoRepository alteracoes, ParqueService parque,
                      @Value("${app.ti.alertas.garantia-dias:60}") int garantiaDias,
                      @Value("${app.ti.fuso:America/Sao_Paulo}") String fuso) {
         this.glpi = glpi;
         this.mapeador = mapeador;
         this.regras = regras;
-        this.responsaveis = responsaveis;
-        this.mesas = mesas;
-        this.salas = salas;
+        this.vinculos = vinculos;
+        this.departamentos = departamentos;
         this.alteracoes = alteracoes;
         this.parque = parque;
         this.garantiaDias = garantiaDias;
@@ -111,18 +111,19 @@ public class TiService {
         DadoGlpi<FichaGlpi> dado = glpi.ficha(id);
         Firmwares firmwares = firmwares();
         EquipamentoGlpi e = mapeador.mapear(dado.dados().computador(), dado.dados(), firmwares.porId());
-        Portal portal = portal();
-        Avaliado avaliado = avaliar(e, portal, LocalDateTime.now(clock));
+        Avaliado avaliado = avaliar(e, vinculos.carregar(), LocalDateTime.now(clock));
 
         List<Software> todos = e.softwares();
         List<Software> visiveis = incluirSistema ? todos : todos.stream().filter(s -> !mapeador.oculto(s)).toList();
         ParqueService.DoComputador perifericos = parque.doComputador(e.id(), e.nome(), e.tipo(),
-                dado.dados().computador().path("_connections"), avaliado.responsavel(), avaliado.sala());
+                dado.dados().computador().path("_connections"), avaliado.responsavel(), avaliado.departamento());
         return new FichaEquipamentoResponse(dado.fonteDisponivel() && firmwares.fonteDisponivel(), dado.atualizadoEm(),
-                avaliado.resumo(hoje()), estadoId(e.estado()), e.hardware(), e.discos(), e.sistemaOperacional(),
-                e.antivirus(), e.rede(), e.aquisicao(), visiveis, todos.size() - visiveis.size(),
-                contagemPorGrupo(visiveis), historico(e, avaliado.responsavel()), perifericos.visiveis(),
-                perifericos.ocultos());
+                avaliado.resumo(hoje()), estadoId(e.estado()), e.hardware(),
+                e.discos().stream().filter(MapeadorGlpi::volumeDaFicha).toList(),
+                e.discos().stream().filter(v -> !MapeadorGlpi.volumeDaFicha(v)).toList(),
+                e.sistemaOperacional(), e.antivirus(), e.rede(), e.aquisicao(), visiveis, todos.size() - visiveis.size(),
+                contagemPorGrupo(visiveis), mapeador.classificador().gruposQueImportam(),
+                historico(e, avaliado.responsavel()), perifericos.visiveis(), perifericos.ocultos());
     }
 
     public AlertasResponse alertas() {
@@ -135,19 +136,10 @@ public class TiService {
                         alerta.mensagem(), "Computer"));
             }
         }
-        // Monitores (e o que mais estiver em app.ti.alertas.sem-patrimonio-tipos): só o alerta de sem patrimônio
         boolean fonte = carga.fonteDisponivel();
-        // e o monitor sem número de série, que some quando a série é preenchida pelo editor
         try {
             for (ParqueService.Bem b : parque.bensSemComputador()) {
-                List<AlertaTi> doBem = new ArrayList<>();
-                if (regras.semPatrimonioAlemDeComputador()) {
-                    regras.semPatrimonio(b.item().tipoItem().itemtype(), b.item().patrimonio()).ifPresent(doBem::add);
-                }
-                if (b.item().serieNaoInformada()) {
-                    doBem.add(RegrasAlerta.MONITOR_SEM_SERIE);
-                }
-                for (AlertaTi alerta : doBem) {
+                for (AlertaTi alerta : alertasSemComputador(b)) {
                     porTipo.computeIfAbsent(alerta.tipo(), t -> new ArrayList<>()).add(new AlertasResponse.Ocorrencia(
                             b.item().id(), b.item().nome(), null, alerta.nivel(), alerta.mensagem(),
                             b.item().tipoItem().itemtype()));
@@ -165,6 +157,51 @@ public class TiService {
                         .thenComparing(AlertasResponse.Grupo::tipo))
                 .toList();
         return new AlertasResponse(fonte, carga.atualizadoEm(), grupos);
+    }
+
+    /**
+     * Monitores (e o que mais estiver em app.ti.alertas.sem-patrimonio-tipos): o alerta de sem patrimônio; e o monitor
+     * sem número de série, que some quando a série é preenchida pelo editor.
+     */
+    private List<AlertaTi> alertasSemComputador(Bem b) {
+        List<AlertaTi> doBem = new ArrayList<>();
+        if (regras.semPatrimonioAlemDeComputador()) {
+            regras.semPatrimonio(b.item().tipoItem().itemtype(), b.item().patrimonio()).ifPresent(doBem::add);
+        }
+        if (b.item().serieNaoInformada()) {
+            doBem.add(RegrasAlerta.MONITOR_SEM_SERIE);
+        }
+        return doBem;
+    }
+
+    /**
+     * O parque inteiro (ParqueService) com os alertas de cada bem: dos computadores, os da lista (disco, coleta,
+     * garantia...); dos outros, sem patrimônio e monitor sem série. Para a tela de colaboradores.
+     */
+    record Situacao(Parque parque, Map<ResponsavelId, List<AlertaTi>> alertas, boolean fonteDisponivel) {
+
+        List<AlertaTi> de(Bem b) {
+            return alertas.getOrDefault(new ResponsavelId(b.item().tipoItem().itemtype(), b.item().id()), List.of());
+        }
+    }
+
+    Situacao situacao() {
+        Parque p = parque.carregar();
+        Map<ResponsavelId, List<AlertaTi>> alertas = new HashMap<>();
+        boolean fonte = p.fonteDisponivel();
+        try {
+            Carga carga = carregar();
+            fonte &= carga.fonteDisponivel();
+            carga.itens().forEach(a -> alertas.put(ResponsavelId.computador(a.equipamento().id()), a.alertas()));
+        } catch (ServicoIndisponivelException e) {
+            fonte = false;
+        }
+        for (Bem b : p.bens()) {
+            if (b.item().tipoItem() != TipoItem.COMPUTADOR && ParqueService.ehBem(b)) {
+                alertas.put(new ResponsavelId(b.item().tipoItem().itemtype(), b.item().id()), alertasSemComputador(b));
+            }
+        }
+        return new Situacao(p, alertas, fonte);
     }
 
     public BuscaSoftwaresResponse buscarSoftwares(String busca, boolean incluirSistema) {
@@ -261,15 +298,58 @@ public class TiService {
         Integer perifericos = null;
         BigDecimal valorPerifericos = null;
         boolean fonte = carga.fonteDisponivel();
+        List<Bem> outrosBens = List.of();
         try {
             ParqueService.TotalPerifericos t = parque.totalPerifericos();
             perifericos = t.quantidade();
             valorPerifericos = t.valor();
+            outrosBens = parque.bensSemComputador();
         } catch (ServicoIndisponivelException ex) {
             fonte = false;
         }
         return new ResumoTiResponse(fonte, carga.atualizadoEm(), carga.itens().size(), porStatus,
-                valor, velhos, vencendo, vencida, semPatrimonio, discoCheio, semColeta, perifericos, valorPerifericos);
+                valor, velhos, vencendo, vencida, semPatrimonio, discoCheio, semColeta, perifericos, valorPerifericos,
+                porDepartamento(carga, outrosBens));
+    }
+
+    /** Computadores (com os alertas da lista) e os outros bens, por departamento; "Sem departamento" por último. */
+    private List<ResumoTiResponse.PorDepartamento> porDepartamento(Carga carga, List<Bem> outrosBens) {
+        final class Soma {
+            int pcs, problemas, atencao;
+            BigDecimal valor = BigDecimal.ZERO;
+
+            void somar(StatusEquipamento status, BigDecimal v) {
+                if (status == StatusEquipamento.PROBLEMA || status == StatusEquipamento.SEM_COLETA) problemas++;
+                if (status == StatusEquipamento.ATENCAO) atencao++;
+                if (v != null) valor = valor.add(v);
+            }
+        }
+        Map<Long, Soma> porId = new HashMap<>();
+        Soma sem = new Soma();
+        int semItens = 0;
+        for (Avaliado a : carga.itens()) {
+            Soma s = a.departamento() == null ? sem : porId.computeIfAbsent(a.departamento().id(), k -> new Soma());
+            if (a.departamento() == null) semItens++;
+            s.pcs++;
+            s.somar(RegrasAlerta.status(a.alertas()),
+                    a.equipamento().aquisicao() != null ? a.equipamento().aquisicao().valor() : null);
+        }
+        for (Bem b : outrosBens) {
+            Soma s = b.departamento() == null ? sem : porId.computeIfAbsent(b.departamento().id(), k -> new Soma());
+            if (b.departamento() == null) semItens++;
+            s.somar(RegrasAlerta.status(alertasSemComputador(b)), b.aquisicao() != null ? b.aquisicao().valor() : null);
+        }
+        List<ResumoTiResponse.PorDepartamento> lista = new ArrayList<>();
+        for (Departamento d : departamentos.findAll(org.springframework.data.domain.Sort.by("nome", "id"))) {
+            Soma s = porId.getOrDefault(d.getId(), new Soma());
+            lista.add(new ResumoTiResponse.PorDepartamento(d.getId(), d.getNome(), d.getCor(), s.pcs, s.valor, s.problemas,
+                    s.atencao));
+        }
+        if (semItens > 0) {
+            lista.add(new ResumoTiResponse.PorDepartamento(null, DepartamentoResumo.SEM_DEPARTAMENTO, null, sem.pcs, sem.valor,
+                    sem.problemas, sem.atencao));
+        }
+        return lista;
     }
 
     // ---- Carga ----
@@ -298,7 +378,7 @@ public class TiService {
         Firmwares firmwares = firmwares();
         fonteDisponivel &= firmwares.fonteDisponivel();
 
-        Portal portal = portal();
+        Retrato retrato = vinculos.carregar();
         LocalDateTime agora = LocalDateTime.now(clock);
         List<Avaliado> itens = new ArrayList<>();
         for (JsonNode c : computadores) {
@@ -315,7 +395,7 @@ public class TiService {
                 atualizadoEm = maisAntigo(atualizadoEm, inv.atualizadoEm());
             }
             EquipamentoGlpi e = mapeador.mapearNaLista(c, inventario, sistemas.getOrDefault(id, List.of()), firmwares.porId());
-            itens.add(avaliar(e, portal, agora));
+            itens.add(avaliar(e, retrato, agora));
         }
         itens.sort(Comparator.comparing((Avaliado a) -> a.equipamento().nome(), POR_NOME));
         return new Carga(fonteDisponivel, atualizadoEm, itens);
@@ -331,17 +411,10 @@ public class TiService {
         }
     }
 
-    private Portal portal() {
-        return new Portal(
-                responsaveis.findAll().stream().filter(r -> "Computer".equals(r.getItemtype()))
-                        .collect(Collectors.toMap(Responsavel::getGlpiId, Function.identity())),
-                mesas.findAll().stream().collect(Collectors.toMap(Mesa::getGlpiId, Function.identity())),
-                salas.findAll());
-    }
-
-    private Avaliado avaliar(EquipamentoGlpi e, Portal portal, LocalDateTime agora) {
-        return new Avaliado(e, regras.avaliar(RegrasAlerta.Dados.de(e), agora), portal.responsaveis().get(e.id()),
-                SalaService.localizar(portal.salas(), portal.mesas().get(e.id())));
+    private Avaliado avaliar(EquipamentoGlpi e, Retrato retrato, LocalDateTime agora) {
+        Dono dono = retrato.dono(TipoItem.COMPUTADOR.itemtype(), e.id());
+        return new Avaliado(e, regras.avaliar(RegrasAlerta.Dados.de(e), agora), dono,
+                retrato.departamento(TipoItem.COMPUTADOR.itemtype(), e.id(), dono));
     }
 
     /** O GLPI expande states_id para o nome; o id para o formulário sai da lista de estados. */
@@ -366,13 +439,14 @@ public class TiService {
     private Map<String, Integer> contagemPorGrupo(List<Software> softwares) {
         Map<String, Integer> contagem = new LinkedHashMap<>();
         for (String grupo : mapeador.classificador().nomesDosGrupos()) {
+            if (!ClassificadorSoftware.importa(grupo)) continue;
             long n = softwares.stream().filter(s -> grupo.equals(s.grupo())).count();
             if (n > 0) contagem.put(grupo, (int) n);
         }
         return contagem;
     }
 
-    private List<EventoHistorico> historico(EquipamentoGlpi e, Responsavel responsavel) {
+    private List<EventoHistorico> historico(EquipamentoGlpi e, Dono responsavel) {
         List<EventoHistorico> doPortal = alteracoes.findByGlpiIdOrderByEmDescIdDesc(e.id()).stream()
                 .map(this::evento)
                 .toList();
@@ -391,9 +465,9 @@ public class TiService {
             eventos.add(new EventoHistorico(aq.dataCompra().atStartOfDay(), TipoEvento.PATRIMONIO, d.toString(),
                     OrigemEvento.GLPI, null));
         }
-        if (responsavel != null && responsavel.getDesde() != null) {
-            eventos.add(new EventoHistorico(responsavel.getDesde().atStartOfDay(), TipoEvento.USUARIO,
-                    "Entregue a " + responsavel.getNome(), OrigemEvento.PORTAL, responsavel.getAlteradoPor()));
+        if (responsavel != null && responsavel.responsavel().getDesde() != null) {
+            eventos.add(new EventoHistorico(responsavel.responsavel().getDesde().atStartOfDay(), TipoEvento.USUARIO,
+                    "Entregue a " + responsavel.nome(), OrigemEvento.PORTAL, responsavel.responsavel().getAlteradoPor()));
         }
         return eventos.stream()
                 .sorted(Comparator.comparing(EventoHistorico::em).reversed())
@@ -415,7 +489,7 @@ public class TiService {
     }
 
     private static String nomeResponsavel(Avaliado a) {
-        return a.responsavel() != null ? a.responsavel().getNome() : null;
+        return a.responsavel() != null ? a.responsavel().nome() : null;
     }
 
     private static Instant maisAntigo(Instant a, Instant b) {
@@ -440,17 +514,17 @@ public class TiService {
 
     private record Firmwares(Map<Integer, JsonNode> porId, boolean fonteDisponivel) {}
 
-    private record Portal(Map<Integer, Responsavel> responsaveis, Map<Integer, Mesa> mesas, List<Sala> salas) {}
-
     private record Carga(boolean fonteDisponivel, Instant atualizadoEm, List<Avaliado> itens) {}
 
-    private record Avaliado(EquipamentoGlpi equipamento, List<AlertaTi> alertas, Responsavel responsavel, SalaResumo sala) {
+    private record Avaliado(EquipamentoGlpi equipamento, List<AlertaTi> alertas, Dono responsavel,
+                            DepartamentoResumo departamento) {
 
         EquipamentoResumoResponse resumo(LocalDate hoje) {
             EquipamentoGlpi e = equipamento;
-            ResponsavelDto r = ResponsavelDto.de(responsavel);
+            ResponsavelDto r = responsavel != null ? responsavel.dto() : null;
             return new EquipamentoResumoResponse(e.id(), e.nome(), e.tipo(), e.tipoOriginal(), e.fabricante(), e.modelo(), e.serie(),
-                    e.patrimonio(), e.estado(), r, e.usuarioLogado(), e.usuario(), e.usuarioOrigem(), e.local(), sala,
+                    e.patrimonio(), e.estado(), r, e.usuarioLogado(), e.usuario(), e.usuarioOrigem(), e.local(), departamento,
+                    departamento,
                     e.ultimaColeta(), e.ultimoBoot(), e.sistema(), e.discoUsoPct(), e.garantiaAte(), e.idadeAnos(hoje),
                     e.idadeOrigem(), RegrasAlerta.status(alertas), alertas);
         }

@@ -258,11 +258,12 @@ class MapeadorGlpiTest {
         // softwarecategories_id 0 = sem categoria
         assertThat(e.softwares()).contains(new Software("Internet Explorer", "11.1882.26100.0", null, "Outros"));
         // KB sem versão
-        assertThat(e.softwares()).contains(new Software("KB5054156", null, "update", "Drivers e componentes"));
+        assertThat(e.softwares()).contains(new Software("KB5054156", null, "update", "Componentes"));
         // Duplicatas exatas (pacotes x86/x64 da Store) aparecem uma vez
         assertThat(e.softwares()).filteredOn(s -> s.nome().equals("Microsoft .Net Native Framework Package 1.7")).hasSize(1);
-        assertThat(e.softwares()).filteredOn(mapeador::oculto).hasSize(61)
-                .allMatch(s -> s.categoria().equals("system"));
+        // 1.14: os componentes (runtimes, KBs, SDKs) também ficam ocultos por padrão
+        assertThat(e.softwares()).filteredOn(mapeador::oculto).hasSize(332)
+                .allMatch(s -> s.grupo().equals("Componentes"));
         assertThat(e.softwares()).extracting(Software::nome).isSortedAccordingTo(String.CASE_INSENSITIVE_ORDER);
     }
 
@@ -342,8 +343,41 @@ class MapeadorGlpiTest {
                 .containsEntry("IntelliJ IDEA Community Edition 2025.1.1.1", "Desenvolvimento")
                 .containsEntry("Java SE Development Kit 8 Update 111 (64-bit)", "Desenvolvimento")
                 .containsEntry("MySQL Server 8.0", "Banco de dados")
-                .containsEntry("Microsoft Visual C++ 2013 Redistributable (x64) - 12.0.40664", "Drivers e componentes")
+                .containsEntry("Microsoft Visual C++ 2013 Redistributable (x64) - 12.0.40664", "Componentes")
+                .containsEntry("Java 8 Update 111 (64-bit)", "Componentes")
+                .containsEntry("Realtek Audio Driver", "Drivers")
+                .containsEntry("Go Programming Language amd64 go1.26.5", "Outros")
                 .containsEntry("Microsoft Teams", "Outros");
+        // antes da 1.14: Desenvolvimento 119 e Drivers 131 nesta amostra
+        Map<String, Long> porGrupo = e.softwares().stream()
+                .collect(java.util.stream.Collectors.groupingBy(Software::grupo, java.util.stream.Collectors.counting()));
+        assertThat(porGrupo).containsEntry("Desenvolvimento", 13L).containsEntry("Drivers", 7L)
+                .containsEntry("Componentes", 332L);
+    }
+
+    @Test
+    void volumesDaFichaSoOsMonitoradosEOsDaNuvem() {
+        EquipamentoGlpi e = amostra();
+
+        assertThat(e.discos()).filteredOn(MapeadorGlpi::volumeDaFicha).extracting(Volume::pontoMontagem)
+                .containsExactly("C:", "D:", "G:");
+        // recuperação, DELLSUPPORT e partições sem letra (< 2 GB) vão para discosSistema
+        assertThat(e.discos()).filteredOn(v -> !MapeadorGlpi.volumeDaFicha(v)).extracting(Volume::nome)
+                .containsExactlyInAnyOrder("Local Disk", "DELLSUPPORT", "Local Disk");
+    }
+
+    @Test
+    void modeloCurtoDoProcessador() {
+        assertThat(MapeadorGlpi.modeloCurto("Intel(R) Core(TM) i5-8265U CPU @ 1.60GHz")).isEqualTo("Core i5-8265U");
+        assertThat(MapeadorGlpi.modeloCurto("11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz")).isEqualTo("Core i7-1165G7");
+        assertThat(MapeadorGlpi.modeloCurto("Intel(R) Core(TM) Ultra 7 155H")).isEqualTo("Core Ultra 7 155H");
+        assertThat(MapeadorGlpi.modeloCurto("AMD Ryzen 5 5500U with Radeon Graphics")).isEqualTo("Ryzen 5 5500U");
+        assertThat(MapeadorGlpi.modeloCurto("AMD Ryzen 7 PRO 4750U with Radeon Graphics")).isEqualTo("Ryzen 7 PRO 4750U");
+        assertThat(MapeadorGlpi.modeloCurto("AMD Ryzen 5 3400G with Radeon Vega Graphics")).isEqualTo("Ryzen 5 3400G");
+        assertThat(MapeadorGlpi.modeloCurto("AMD Ryzen 9 7950X 16-Core Processor")).isEqualTo("Ryzen 9 7950X");
+        assertThat(MapeadorGlpi.modeloCurto("Intel(R) Pentium(R) CPU G4560 @ 3.50GHz")).isEqualTo("Pentium G4560");
+        assertThat(MapeadorGlpi.modeloCurto(null)).isNull();
+        assertThat(MapeadorGlpi.modeloCurto("   ")).isNull();
     }
 
     @Test

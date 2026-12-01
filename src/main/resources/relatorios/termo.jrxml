@@ -15,6 +15,7 @@
 	<style name="Rotulo" style="Base" fontSize="7.5" forecolor="#667085"/>
 	<style name="Valor" style="Base" fontSize="10.0" bold="true"/>
 	<parameter name="RESPONSAVEL" class="java.lang.String"/>
+	<parameter name="DEPARTAMENTO" class="java.lang.String"/>
 	<parameter name="EQUIPAMENTO" class="java.lang.String"/>
 	<parameter name="EMITIDO_EM" class="java.lang.String"/>
 	<parameter name="TEXTO" class="java.lang.String"/>
@@ -49,11 +50,17 @@
 			<printWhenExpression><![CDATA[$P{EMPRESA_BLOCO} != null]]></printWhenExpression>
 			<expression><![CDATA[$P{EMPRESA_BLOCO}]]></expression>
 		</element>
-		<element kind="staticText" x="40" y="149" width="250" height="11" style="Rotulo" positionType="Float">
+		<element kind="staticText" x="40" y="149" width="165" height="11" style="Rotulo" positionType="Float">
 			<text><![CDATA[Responsável]]></text>
 		</element>
-		<element kind="textField" x="40" y="160" width="250" height="16" style="Valor" positionType="Float" textAdjust="ScaleFont">
+		<element kind="textField" x="40" y="160" width="165" height="16" style="Valor" positionType="Float" textAdjust="ScaleFont">
 			<expression><![CDATA[$P{RESPONSAVEL}]]></expression>
+		</element>
+		<element kind="staticText" x="210" y="149" width="85" height="11" style="Rotulo" positionType="Float">
+			<text><![CDATA[Departamento]]></text>
+		</element>
+		<element kind="textField" key="departamento" x="210" y="160" width="85" height="16" style="Valor" positionType="Float" textAdjust="ScaleFont">
+			<expression><![CDATA[$P{DEPARTAMENTO} != null ? $P{DEPARTAMENTO} : "Sem departamento"]]></expression>
 		</element>
 		<element kind="staticText" x="300" y="149" width="150" height="11" style="Rotulo" positionType="Float">
 			<text><![CDATA[Equipamento]]></text>

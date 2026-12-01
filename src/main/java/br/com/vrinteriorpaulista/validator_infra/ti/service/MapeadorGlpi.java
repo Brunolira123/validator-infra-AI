@@ -222,8 +222,10 @@ public class MapeadorGlpi {
                 comFicha ? HistoricoGlpi.eventos(c.path("_logs"), c.path("_devices"), fusoGlpi, fuso) : List.of());
     }
 
+    /** Fora da ficha e da busca por padrão: as categorias de sistema e o grupo Componentes (runtimes, drivers, KBs). */
     public boolean oculto(Software software) {
-        return software.categoria() != null && categoriasOcultas.contains(software.categoria().toLowerCase(Locale.ROOT));
+        return ClassificadorSoftware.COMPONENTES.equals(software.grupo())
+                || software.categoria() != null && categoriasOcultas.contains(software.categoria().toLowerCase(Locale.ROOT));
     }
 
     // ---- Usuário ----
@@ -244,6 +246,7 @@ public class MapeadorGlpi {
         List<JsonNode> cpus = itens(devices.path("Item_DeviceProcessor"));
         Processador processador = cpus.isEmpty() ? null : new Processador(
                 texto(cpus.get(0), "deviceprocessors_id"),
+                modeloCurto(texto(cpus.get(0), "deviceprocessors_id")),
                 inteiro(cpus.get(0), "nbcores"),
                 inteiro(cpus.get(0), "frequency"));
 
@@ -273,6 +276,35 @@ public class MapeadorGlpi {
         return new Hardware(processador, new Memoria(totalMb, pentes), discos, bateria, placas,
                 firmware(devices, firmwares), monitores(conexoes));
     }
+
+    /**
+     * "Intel(R) Core(TM) i5-8265U CPU @ 1.60GHz" → "Core i5-8265U"; "AMD Ryzen 5 5500U with Radeon Graphics" →
+     * "Ryzen 5 5500U"; "AMD Ryzen 5 3600 6-Core Processor" → "Ryzen 5 3600". Tira fabricante, (R), (TM), "CPU",
+     * "Processor", "nª Gen", "@ x GHz" e a GPU integrada da AMD. Se não sobrar nada, devolve o modelo como veio.
+     */
+    static String modeloCurto(String modelo) {
+        if (modelo == null || modelo.isBlank()) {
+            return null;
+        }
+        String s = modelo;
+        for (Pattern p : CPU_RUIDO) {
+            s = p.matcher(s).replaceAll(" ");
+        }
+        s = s.replaceAll("\\s+", " ").trim();
+        return s.isEmpty() ? modelo.trim() : s;
+    }
+
+    private static final List<Pattern> CPU_RUIDO = Stream.of(
+                    "\\((?:R|TM|C)\\)|[®™©]",
+                    "@\\s*[\\d.,]+\\s*[GM]Hz",
+                    "\\b\\d+(?:st|nd|rd|th)\\s+Gen(?:eration)?\\b",
+                    "\\b(?:with|w/)\\s+Radeon\\b.*$",
+                    ",?\\s*\\d+\\s+COMPUTE\\s+CORES\\b.*$",
+                    "\\b\\d+-Core\\b",
+                    "\\b(?:Mobile Processor|Processor|CPU|APU)\\b",
+                    "\\b(?:Intel|AMD|GenuineIntel|AuthenticAMD)\\b")
+            .map(r -> Pattern.compile(r, Pattern.CASE_INSENSITIVE))
+            .toList();
 
     /** SSD ou HDD pelo modelo; null quando o modelo não diz (ex.: "ST500" sem a linha). */
     static TipoDisco tipoDisco(String modelo) {
@@ -344,11 +376,19 @@ public class MapeadorGlpi {
             if (total != null && total > 0 && livre != null) {
                 uso = (int) Math.round(100.0 * (total - Math.min(livre, total)) / total);
             }
-            boolean monitorado = uso != null && !nuvem && pontoDeMontagemReal(ponto)
+            boolean monitorado = uso != null && !nuvem && pontoDeMontagemReal(ponto) && total >= VOLUME_MINIMO_MB
                     && (fs == null || !FS_IGNORADOS.contains(fs.toLowerCase(Locale.ROOT)));
             volumes.add(new Volume(texto(d, "name"), ponto, fs, total, livre, uso, monitorado, nuvem, criptografia(d)));
         }
         return volumes;
+    }
+
+    /** Partição menor que 2 GB é de sistema (EFI, recuperação, OEM), mesmo com letra. */
+    static final long VOLUME_MINIMO_MB = 2048;
+
+    /** Os da ficha: monitorados e de nuvem. */
+    public static boolean volumeDaFicha(Volume v) {
+        return v.monitorado() || v.nuvem();
     }
 
     private static boolean pontoDeMontagemReal(String ponto) {

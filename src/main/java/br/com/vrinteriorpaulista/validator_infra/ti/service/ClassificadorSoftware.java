@@ -17,15 +17,23 @@ import java.util.stream.Collectors;
  * Grupos: app.ti.softwares-grupos, no formato {@code Grupo=padrão|padrão;Outro grupo=padrão}. Um padrão casa
  * quando aparece no nome a partir do início de uma palavra, sem diferenciar maiúsculas nem acentos ("VR" casa
  * "VRMaster" e "VR Concentrador", mas não "Driver"). Se mais de um grupo casar, vale o padrão mais longo (o mais
- * específico: "Microsoft Edge WebView2" ganha de "Microsoft Edge"); empate, a ordem da configuração. Sem padrão,
- * as categorias de componente do sistema caem em {@value #COMPONENTES}, se esse grupo existir, e o resto em
- * {@value #OUTROS}.
+ * específico: "Microsoft Edge WebView2" ganha de "Microsoft Edge"); empate, a ordem da configuração. O resto vai
+ * para {@value #OUTROS}.
+ * <p>
+ * {@value #COMPONENTES} (runtimes, redistribuíveis, SDKs, drivers, KBs), se o grupo existir na configuração, vem
+ * antes dos padrões para as categorias de componente do sistema (system_component, update...) e para os nomes com
+ * KB e número: o "Python 3.13.3 Core Interpreter" que o instalador registra como componente não é uma ferramenta de
+ * desenvolvimento. Componentes fica oculto por padrão; Componentes e {@value #DRIVERS} ficam fora da contagem dos
+ * "softwares que importam".
  */
 public class ClassificadorSoftware {
 
     public static final String OUTROS = "Outros";
-    static final String COMPONENTES = "Drivers e componentes";
+    public static final String COMPONENTES = "Componentes";
+    public static final String DRIVERS = "Drivers";
     private static final Set<String> CATEGORIAS_COMPONENTE = Set.of("system", "system_component", "update", "security_update");
+    /** KB5054156, "Update for (KB2504637)". */
+    private static final Pattern KB = Pattern.compile("(?<![\\p{L}\\p{N}])KB\\d{6,8}(?![\\p{L}\\p{N}])", Pattern.CASE_INSENSITIVE);
 
     /** Arquitetura entre parênteses ou solta: "(x64)", "(64-bit)", "amd64". */
     private static final Pattern ARQUITETURA = Pattern.compile(
@@ -49,7 +57,22 @@ public class ClassificadorSoftware {
         return nomes;
     }
 
+    /** Os grupos que contam como "softwares que importam", na ordem da configuração: sem Componentes, Drivers e Outros. */
+    public List<String> gruposQueImportam() {
+        return nomesDosGrupos().stream().filter(ClassificadorSoftware::importa).filter(n -> !n.equals(OUTROS)).toList();
+    }
+
+    /** Componentes e Drivers não entram na contagem por grupo da ficha. */
+    public static boolean importa(String grupo) {
+        return !COMPONENTES.equals(grupo) && !DRIVERS.equals(grupo);
+    }
+
     public String grupo(String nome, String categoria) {
+        boolean temComponentes = grupos.stream().anyMatch(g -> g.nome().equals(COMPONENTES));
+        if (temComponentes && ((categoria != null && CATEGORIAS_COMPONENTE.contains(categoria.toLowerCase(Locale.ROOT)))
+                || (nome != null && KB.matcher(nome).find()))) {
+            return COMPONENTES;
+        }
         if (nome != null) {
             String alvo = semAcento(nome);
             Grupo melhor = null;
@@ -65,10 +88,6 @@ public class ClassificadorSoftware {
             if (melhor != null) {
                 return melhor.nome();
             }
-        }
-        if (categoria != null && CATEGORIAS_COMPONENTE.contains(categoria.toLowerCase(Locale.ROOT))
-                && grupos.stream().anyMatch(g -> g.nome().equals(COMPONENTES))) {
-            return COMPONENTES;
         }
         return OUTROS;
     }

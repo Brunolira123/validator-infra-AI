@@ -16,7 +16,11 @@ import br.com.vrinteriorpaulista.validator_infra.ti.glpi.GlpiSemPermissaoExcepti
 import br.com.vrinteriorpaulista.validator_infra.ti.repository.AlteracaoRepository;
 import br.com.vrinteriorpaulista.validator_infra.ti.repository.MesaRepository;
 import br.com.vrinteriorpaulista.validator_infra.ti.repository.ResponsavelRepository;
-import br.com.vrinteriorpaulista.validator_infra.ti.repository.SalaRepository;
+import br.com.vrinteriorpaulista.validator_infra.ti.entity.Colaborador;
+import br.com.vrinteriorpaulista.validator_infra.ti.repository.ColaboradorRepository;
+import br.com.vrinteriorpaulista.validator_infra.ti.repository.DepartamentoRepository;
+import br.com.vrinteriorpaulista.validator_infra.ti.repository.ItemDepartamentoRepository;
+import br.com.vrinteriorpaulista.validator_infra.ti.repository.TermoRepository;
 import com.jayway.jsonpath.JsonPath;
 import jakarta.persistence.EntityNotFoundException;
 import org.junit.jupiter.api.BeforeEach;
@@ -95,7 +99,13 @@ class TiParqueIntegrationTest {
     @Autowired
     private AlteracaoRepository alteracaoRepo;
     @Autowired
-    private SalaRepository salaRepo;
+    private DepartamentoRepository departamentoRepo;
+    @Autowired
+    private ColaboradorRepository colaboradorRepo;
+    @Autowired
+    private ItemDepartamentoRepository itemDepartamentoRepo;
+    @Autowired
+    private TermoRepository termoRepo;
     @Autowired
     private MesaRepository mesaRepo;
 
@@ -109,7 +119,10 @@ class TiParqueIntegrationTest {
         admin = token("admin", "admin");
         alteracaoRepo.deleteAll();
         responsavelRepo.deleteAll();
-        salaRepo.deleteAll();
+        departamentoRepo.deleteAll();
+        itemDepartamentoRepo.deleteAll();
+        termoRepo.deleteAll();
+        colaboradorRepo.deleteAll();
         mesaRepo.deleteAll();
         when(glpi.computadores()).thenAnswer(i -> dado(Fixtures.computadores()));
         when(glpi.inventarios(any())).thenAnswer(i -> Map.of(1, dado(Fixtures.json("ficha.json"))));
@@ -137,8 +150,7 @@ class TiParqueIntegrationTest {
     @EnumSource(value = Perfil.class, names = {"ADMIN", "DIRETORIA"})
     void adminEDiretoriaPassam(Perfil perfil) throws Exception {
         String t = token(usuario(perfil), "senha123");
-        responsavelRepo.save(comVinculo(new Responsavel(1, "Carlos Mendes", null, null, "carla.dias", Instant.now()), null,
-                Vinculo.CLT));
+        dono("Computer", 1, "Carlos Mendes", null, null, null, Vinculo.CLT);
         for (MockHttpServletRequestBuilder req : leituras()) {
             mockMvc.perform(req.header(HttpHeaders.AUTHORIZATION, t)).andExpect(status().isOk());
         }
@@ -162,7 +174,7 @@ class TiParqueIntegrationTest {
 
     @Test
     void listaSemORuidoComOcultosContados() throws Exception {
-        responsavelRepo.save(new Responsavel(1, "Carlos Mendes", LocalDate.of(2025, 3, 2), null, "carla.dias", Instant.now()));
+        dono("Computer", 1, "Carlos Mendes", LocalDate.of(2025, 3, 2), null, null, null);
 
         mockMvc.perform(get("/api/ti/perifericos").header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(status().isOk())
@@ -198,7 +210,7 @@ class TiParqueIntegrationTest {
 
     @Test
     void filtrosDaLista() throws Exception {
-        responsavelRepo.save(new Responsavel(1, "Carlos Mendes", null, null, "carla.dias", Instant.now()));
+        dono("Computer", 1, "Carlos Mendes", null, null, null, null);
 
         mockMvc.perform(get("/api/ti/perifericos").param("tipo", "mouse").header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(jsonPath("$.itens[*].id", contains(5)));
@@ -303,8 +315,7 @@ class TiParqueIntegrationTest {
                 .containsEntry("warranty_duration", 24);
         verify(glpi, never()).atualizarComputador(anyInt(), any());
 
-        assertThat(responsavelRepo.findById(new ResponsavelId("Peripheral", 8))).get()
-                .extracting(Responsavel::getNome).isEqualTo("Ana Paula");
+        assertThat(colaboradorDe("Peripheral", 8).getNome()).isEqualTo("Ana Paula");
         assertThat(alteracaoRepo.findByItemtypeAndGlpiIdOrderByEmDescIdDesc("Peripheral", 8))
                 .extracting(Alteracao::getCampo, Alteracao::getPara)
                 .containsExactlyInAnyOrder(tuple("cadastro", "Headset · Jabra Evolve2 65"),
@@ -523,10 +534,11 @@ class TiParqueIntegrationTest {
 
     @Test
     void filtrosDoPatrimonio() throws Exception {
-        responsavelRepo.save(new Responsavel(1, "Carlos Mendes", null, null, "carla.dias", Instant.now()));
-        long sala = criarSala("{\"nome\":\"Financeiro\",\"x\":0,\"y\":0,\"largura\":50,\"altura\":50,\"cor\":\"#3366FF\"}");
-        mockMvc.perform(put("/api/ti/mapa").header(HttpHeaders.AUTHORIZATION, admin)
-                .contentType(MediaType.APPLICATION_JSON).content("[{\"glpiId\":1,\"x\":10,\"y\":20}]")).andExpect(status().isOk());
+        dono("Computer", 1, "Carlos Mendes", null, null, null, null);
+        long sala = criarDepartamento("{\"nome\":\"Financeiro\",\"x\":0,\"y\":0,\"largura\":50,\"altura\":50,\"cor\":\"#3366FF\"}");
+        Colaborador carlos = colaboradorDe("Computer", 1);
+        carlos.setDepartamentoId(sala);
+        colaboradorRepo.save(carlos);
 
         mockMvc.perform(get("/api/ti/patrimonio").param("tipo", "monitor").header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(jsonPath("$.totais.quantidade").value(2));
@@ -539,11 +551,20 @@ class TiParqueIntegrationTest {
                 .andExpect(jsonPath("$.itens[*].nome", contains("NOTE FINANCEIRO 01", "DELL P2419H", "Jabra Evolve2 40",
                         "Mouse óptico M90")))
                 .andExpect(jsonPath("$.itens[1].responsavelHerdado").value(true));
-        mockMvc.perform(get("/api/ti/patrimonio").param("sala", "financeiro").header(HttpHeaders.AUTHORIZATION, admin))
+        // periférico ligado segue o departamento do PC
+        mockMvc.perform(get("/api/ti/patrimonio").param("departamento", "financeiro").header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(jsonPath("$.totais.quantidade").value(4))
+                .andExpect(jsonPath("$.itens[3].departamento.nome").value("Financeiro"))
+                .andExpect(jsonPath("$.itens[3].departamento.origem").value("COLABORADOR"))
                 .andExpect(jsonPath("$.itens[3].sala.nome").value("Financeiro"));
         mockMvc.perform(get("/api/ti/patrimonio").param("sala", String.valueOf(sala)).header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(jsonPath("$.totais.quantidade").value(4));
+        mockMvc.perform(get("/api/ti/patrimonio").param("departamento", "sem").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$.itens[*].nome", not(hasItem("NOTE FINANCEIRO 01"))));
+        // periférico ligado: o departamento vem do computador
+        mockMvc.perform(put("/api/ti/itens/periferico/6/departamento").header(HttpHeaders.AUTHORIZATION, admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"departamentoId\": " + sala + "}"))
+                .andExpect(status().isConflict());
     }
 
     @Test
@@ -560,10 +581,11 @@ class TiParqueIntegrationTest {
         String texto = new String(csv, StandardCharsets.UTF_8).substring(1);
         List<String> linhas = List.of(texto.split("\r\n"));
         assertThat(linhas).hasSize(7);
-        assertThat(linhas.get(0)).isEqualTo("Item;ID;Nome;Tipo;Patrimônio;Responsável;Documento do responsável;Vínculo;Sala;Estado;Valor;Data de compra;"
+        assertThat(linhas.get(0)).isEqualTo("Item;ID;Nome;Tipo;Patrimônio;Responsável;Documento do responsável;Vínculo;Departamento;Origem do departamento;"
+                + "Estado;Valor;Data de compra;"
                 + "Nota fiscal;Garantia até");
-        assertThat(linhas.get(1)).isEqualTo("computador;1;NOTE FINANCEIRO 01;Notebook;;;;;;;5890,00;15/03/2023;18.442;15/03/2026");
-        assertThat(linhas).anySatisfy(l -> assertThat(l).startsWith("periferico;5;Mouse óptico M90;Mouse;000201;;;;;Em uso;89,90;10/01/2025;NF 2211;"));
+        assertThat(linhas.get(1)).isEqualTo("computador;1;NOTE FINANCEIRO 01;Notebook;;;;;Sem departamento;;;5890,00;15/03/2023;18.442;15/03/2026");
+        assertThat(linhas).anySatisfy(l -> assertThat(l).startsWith("periferico;5;Mouse óptico M90;Mouse;000201;;;;Sem departamento;;Em uso;89,90;10/01/2025;NF 2211;"));
     }
 
     @Test
@@ -725,7 +747,7 @@ class TiParqueIntegrationTest {
                 .andExpect(jsonPath("$.mensagem", containsString("todos=true")));
         mockMvc.perform(get("/api/ti/etiquetas.pdf").param("itens", "periferico:99").header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(status().isNotFound());
-        mockMvc.perform(get("/api/ti/etiquetas.pdf").param("todos", "true").param("sala", "Sala que não existe")
+        mockMvc.perform(get("/api/ti/etiquetas.pdf").param("todos", "true").param("departamento", "Departamento que não existe")
                         .header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(status().isBadRequest());
     }
@@ -740,8 +762,7 @@ class TiParqueIntegrationTest {
 
     @Test
     void termoSemVinculoResponde400() throws Exception {
-        responsavelRepo.save(comVinculo(new Responsavel(1, "Carlos Mendes", null, null, "carla.dias", Instant.now()),
-                "12345678909", null));
+        dono("Computer", 1, "Carlos Mendes", null, null, "12345678909", null);
 
         mockMvc.perform(get("/api/ti/itens/computador/1/termo.pdf").header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(status().isBadRequest())
@@ -767,14 +788,17 @@ class TiParqueIntegrationTest {
                 .andExpect(content().string(not(containsString("12345678909"))))
                 .andExpect(content().string(not(containsString("123.456.789-09"))));
 
-        Responsavel salvo = responsavelRepo.findById(new ResponsavelId("Monitor", 3)).orElseThrow();
-        assertThat(salvo.getDocumento()).isEqualTo("12345678909"); // só dígitos no banco
-        assertThat(salvo.getVinculo()).isEqualTo(Vinculo.CLT);
+        Colaborador ana = colaboradorDe("Monitor", 3);
+        assertThat(ana.getDocumento()).isEqualTo("12345678909"); // só dígitos no banco
+        assertThat(ana.getVinculo()).isEqualTo(Vinculo.CLT);
+        int anaId = Math.toIntExact(ana.getId());
         assertThat(alteracaoRepo.findByItemtypeAndGlpiIdOrderByEmDescIdDesc("Monitor", 3))
                 .extracting(Alteracao::getCampo, Alteracao::getDe, Alteracao::getPara)
-                .containsExactlyInAnyOrder(tuple("responsavel", null, "Ana Paula"),
-                        tuple("responsavelDocumento", null, "***.456.789-**"),
-                        tuple("responsavelVinculo", null, "CLT"));
+                .containsExactly(tuple("responsavel", null, "Ana Paula"));
+        assertThat(alteracaoRepo.findByItemtypeAndGlpiIdOrderByEmDescIdDesc("Colaborador", anaId))
+                .extracting(Alteracao::getCampo, Alteracao::getDe, Alteracao::getPara)
+                .containsExactlyInAnyOrder(tuple("cadastro", null, "Ana Paula (pelo editor de patrimônio)"),
+                        tuple("documento", null, "***.456.789-**"), tuple("vinculo", null, "CLT"));
 
         // ausente não muda; troca por um CNPJ e PJ
         mockMvc.perform(put("/api/ti/itens/monitor/3/patrimonio").header(HttpHeaders.AUTHORIZATION, admin)
@@ -789,8 +813,8 @@ class TiParqueIntegrationTest {
                 .andExpect(jsonPath("$.responsavel.documento").value("**.345.678/0001-**"))
                 .andExpect(jsonPath("$.responsavel.documentoTipo").value("CNPJ"))
                 .andExpect(jsonPath("$.responsavel.vinculo").value("PJ"));
-        assertThat(alteracaoRepo.findByItemtypeAndGlpiIdOrderByEmDescIdDesc("Monitor", 3))
-                .filteredOn(a -> a.getCampo().equals("responsavelDocumento"))
+        assertThat(alteracaoRepo.findByItemtypeAndGlpiIdOrderByEmDescIdDesc("Colaborador", anaId))
+                .filteredOn(a -> a.getCampo().equals("documento"))
                 .extracting(Alteracao::getDe, Alteracao::getPara)
                 .contains(tuple("***.456.789-**", "**.345.678/0001-**"));
         mockMvc.perform(get("/api/ti/itens/monitor/3/alteracoes").header(HttpHeaders.AUTHORIZATION, admin))
@@ -814,8 +838,8 @@ class TiParqueIntegrationTest {
                 .andExpect(jsonPath("$.responsavel.documento").doesNotExist())
                 .andExpect(jsonPath("$.responsavel.documentoTipo").doesNotExist())
                 .andExpect(jsonPath("$.responsavel.vinculo").doesNotExist());
-        assertThat(responsavelRepo.findById(new ResponsavelId("Monitor", 3)).orElseThrow())
-                .extracting(Responsavel::getDocumento, Responsavel::getVinculo).containsExactly(null, null);
+        assertThat(colaboradorRepo.findById(ana.getId()).orElseThrow())
+                .extracting(Colaborador::getDocumento, Colaborador::getVinculo).containsExactly(null, null);
     }
 
     @Test
@@ -842,6 +866,7 @@ class TiParqueIntegrationTest {
 
         verify(glpi, never()).atualizarItem(anyString(), anyInt(), any());
         assertThat(responsavelRepo.count()).isZero();
+        assertThat(colaboradorRepo.count()).isZero();
         assertThat(alteracaoRepo.count()).isZero();
     }
 
@@ -896,8 +921,7 @@ class TiParqueIntegrationTest {
 
     @Test
     void termoDoComputadorComOsPerifericosLigados() throws Exception {
-        responsavelRepo.save(comVinculo(new Responsavel(1, "Carlos Mendes", LocalDate.of(2025, 3, 2), null, "carla.dias",
-                Instant.now()), "12345678909", Vinculo.CLT));
+        dono("Computer", 1, "Carlos Mendes", LocalDate.of(2025, 3, 2), null, "12345678909", Vinculo.CLT);
 
         byte[] pdf = mockMvc.perform(get("/api/ti/itens/computador/1/termo.pdf").header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(status().isOk())
@@ -927,8 +951,7 @@ class TiParqueIntegrationTest {
 
     @Test
     void termoDeUmMonitorSemPerifericos() throws Exception {
-        responsavelRepo.save(comVinculo(new Responsavel("Monitor", 4, "Consultoria Silva", null, null, "carla.dias",
-                Instant.now()), "12345678000195", Vinculo.PJ));
+        dono("Monitor", 4, "Consultoria Silva", null, null, "12345678000195", Vinculo.PJ);
 
         byte[] pdf = mockMvc.perform(get("/api/ti/itens/monitor/4/termo.pdf").header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(status().isOk())
@@ -943,8 +966,7 @@ class TiParqueIntegrationTest {
 
     @Test
     void termoDoPerifericoComOResponsavelDoComputador() throws Exception {
-        responsavelRepo.save(comVinculo(new Responsavel(1, "Carlos Mendes", null, null, "carla.dias", Instant.now()), null,
-                Vinculo.ESTAGIO));
+        dono("Computer", 1, "Carlos Mendes", null, null, null, Vinculo.ESTAGIO);
 
         byte[] pdf = mockMvc.perform(get("/api/ti/itens/periferico/6/termo.pdf").header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(status().isOk())
@@ -985,12 +1007,6 @@ class TiParqueIntegrationTest {
         };
     }
 
-    private static Responsavel comVinculo(Responsavel r, String documento, Vinculo vinculo) {
-        r.setDocumento(documento);
-        r.setVinculo(vinculo);
-        return r;
-    }
-
     private static DadoGlpi<JsonNode> dado(JsonNode dados) {
         return new DadoGlpi<>(dados, true, LIDO_EM);
     }
@@ -1003,8 +1019,23 @@ class TiParqueIntegrationTest {
         return JSON.readTree(texto);
     }
 
-    private long criarSala(String corpo) throws Exception {
-        String resposta = mockMvc.perform(post("/api/ti/salas").header(HttpHeaders.AUTHORIZATION, admin)
+    /** Colaborador novo com o nome, responsável pelo item (1.14: o nome mora no colaborador). */
+    private Responsavel dono(String itemtype, int id, String nome, LocalDate desde, String observacao, String documento,
+                             Vinculo vinculo) {
+        Colaborador c = new Colaborador(nome, Instant.now());
+        c.setDocumento(documento);
+        c.setVinculo(vinculo);
+        c = colaboradorRepo.save(c);
+        return responsavelRepo.save(new Responsavel(itemtype, id, c.getId(), desde, observacao, "carla.dias", Instant.now()));
+    }
+
+    private Colaborador colaboradorDe(String itemtype, int id) {
+        Responsavel r = responsavelRepo.findById(new ResponsavelId(itemtype, id)).orElseThrow();
+        return colaboradorRepo.findById(r.getColaboradorId()).orElseThrow();
+    }
+
+    private long criarDepartamento(String corpo) throws Exception {
+        String resposta = mockMvc.perform(post("/api/ti/departamentos").header(HttpHeaders.AUTHORIZATION, admin)
                         .contentType(MediaType.APPLICATION_JSON).content(corpo))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();

@@ -12,7 +12,16 @@ import br.com.vrinteriorpaulista.validator_infra.ti.glpi.GlpiSemPermissaoExcepti
 import br.com.vrinteriorpaulista.validator_infra.ti.repository.AlteracaoRepository;
 import br.com.vrinteriorpaulista.validator_infra.ti.repository.MesaRepository;
 import br.com.vrinteriorpaulista.validator_infra.ti.repository.ResponsavelRepository;
-import br.com.vrinteriorpaulista.validator_infra.ti.repository.SalaRepository;
+import br.com.vrinteriorpaulista.validator_infra.ti.entity.Colaborador;
+import br.com.vrinteriorpaulista.validator_infra.ti.repository.ColaboradorRepository;
+import br.com.vrinteriorpaulista.validator_infra.ti.repository.DepartamentoRepository;
+import br.com.vrinteriorpaulista.validator_infra.ti.repository.ItemDepartamentoRepository;
+import br.com.vrinteriorpaulista.validator_infra.ti.repository.TermoRepository;
+import br.com.vrinteriorpaulista.validator_infra.ti.entity.Departamento;
+import br.com.vrinteriorpaulista.validator_infra.ti.repository.ParametroTiRepository;
+import br.com.vrinteriorpaulista.validator_infra.ti.service.DepartamentoService;
+import br.com.vrinteriorpaulista.validator_infra.ti.entity.Vinculo;
+import br.com.vrinteriorpaulista.validator_infra.ti.entity.ResponsavelId;
 import org.mockito.ArgumentCaptor;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
@@ -38,6 +47,8 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -84,13 +95,28 @@ class TiIntegrationTest {
     private ResponsavelRepository responsavelRepo;
 
     @Autowired
-    private SalaRepository salaRepo;
+    private DepartamentoRepository departamentoRepo;
+
+    @Autowired
+    private ColaboradorRepository colaboradorRepo;
+
+    @Autowired
+    private ItemDepartamentoRepository itemDepartamentoRepo;
+
+    @Autowired
+    private TermoRepository termoRepo;
 
     @Autowired
     private AlteracaoRepository alteracaoRepo;
 
     @Autowired
     private MesaRepository mesaRepo;
+
+    @Autowired
+    private ParametroTiRepository parametroRepo;
+
+    @Autowired
+    private DepartamentoService departamentoService;
 
     @MockitoBean
     private GlpiClient glpi;
@@ -113,7 +139,10 @@ class TiIntegrationTest {
         admin = token("admin", "admin");
         alteracaoRepo.deleteAll();
         responsavelRepo.deleteAll();
-        salaRepo.deleteAll();
+        departamentoRepo.deleteAll();
+        itemDepartamentoRepo.deleteAll();
+        termoRepo.deleteAll();
+        colaboradorRepo.deleteAll();
         mesaRepo.deleteAll();
         when(glpi.computadores()).thenReturn(new DadoGlpi<>(Fixtures.computadores(), true, LIDO_EM));
         when(glpi.inventarios(any())).thenAnswer(i -> Map.of(1, new DadoGlpi<>(Fixtures.json("ficha.json"), true, LIDO_EM)));
@@ -238,7 +267,18 @@ class TiIntegrationTest {
                 .andExpect(jsonPath("$.antivirus[0].nome").value("Windows Defender"))
                 .andExpect(jsonPath("$.rede[*].nome", not(hasItem(containsString("OpenVPN")))))
                 .andExpect(jsonPath("$.aquisicao.notaFiscal").doesNotExist())
-                .andExpect(jsonPath("$.softwaresOcultos").value(61))
+                // 1.14: componentes (runtimes, KBs, SDKs) ocultos; Componentes e Drivers fora da contagem
+                .andExpect(jsonPath("$.softwaresOcultos").value(332))
+                .andExpect(jsonPath("$.softwares[?(@.grupo == 'Componentes')]", empty()))
+                .andExpect(jsonPath("$.contagemPorGrupo.Componentes").doesNotExist())
+                .andExpect(jsonPath("$.contagemPorGrupo.Drivers").doesNotExist())
+                .andExpect(jsonPath("$.contagemPorGrupo.Desenvolvimento").value(13))
+                .andExpect(jsonPath("$.gruposQueImportam", contains("VR Software", "Office", "Navegadores", "Acesso remoto",
+                        "Banco de dados", "Segurança", "Desenvolvimento")))
+                // só os volumes monitorados e da nuvem; recuperação, DELLSUPPORT e partições sem letra à parte
+                .andExpect(jsonPath("$.discos[*].pontoMontagem", contains("C:", "D:", "G:")))
+                .andExpect(jsonPath("$.discosSistema[*].nome", containsInAnyOrder("Local Disk", "DELLSUPPORT", "Local Disk")))
+                .andExpect(jsonPath("$.hardware.processador.modeloCurto").value("Core i5-8265U"))
                 .andExpect(jsonPath("$.softwares[?(@.categoria == 'system')]", empty()))
                 .andExpect(jsonPath("$.softwares[*].nome", hasItem("Google Chrome")))
                 .andExpect(jsonPath("$.softwares[?(@.nome == 'Google Chrome')].grupo", hasItem("Navegadores")))
@@ -264,7 +304,7 @@ class TiIntegrationTest {
     void historicoJuntaPortalEGlpiSemRepetirAMesmaGravacao() throws Exception {
         // a gravação do portal às 15:00 (SP) aparece no GLPI às 15:00:30 como "Patrimônio: — → 000143"
         alteracaoRepo.save(new Alteracao(1, "patrimonio", null, "000143", "carla.dias", Instant.parse("2026-11-27T18:00:00Z")));
-        responsavelRepo.save(new Responsavel(1, "Carlos Mendes", LocalDate.of(2025, 3, 2), null, "carla.dias", Instant.now()));
+        dono("Computer", 1, "Carlos Mendes", LocalDate.of(2025, 3, 2), null, null, null);
 
         mockMvc.perform(get("/api/ti/equipamentos/1").header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(status().isOk())
@@ -362,7 +402,7 @@ class TiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalComputadores").value(2))
                 .andExpect(jsonPath("$.totalProgramas", greaterThanOrEqualTo(100)))
-                .andExpect(jsonPath("$.grupos[0].grupo").value("Office"))
+                .andExpect(jsonPath("$.grupos[0].grupo").value("VR Software"))
                 .andExpect(jsonPath("$.grupos[-1:].grupo", hasItem("Outros")))
                 .andExpect(jsonPath("$.grupos[?(@.grupo == 'Navegadores')].programas[0].nome", hasItem("Google Chrome")))
                 .andExpect(jsonPath("$.grupos[?(@.grupo == 'Navegadores')].programas[0].computadores", hasItem(2)))
@@ -486,7 +526,7 @@ class TiIntegrationTest {
 
     @Test
     void responsavelNullApagaEAudita() throws Exception {
-        responsavelRepo.save(new Responsavel(1, "Carla", LocalDate.of(2024, 1, 5), "Notebook com carregador", "carla.dias", Instant.now()));
+        dono("Computer", 1, "Carla", LocalDate.of(2024, 1, 5), "Notebook com carregador", null, null);
 
         mockMvc.perform(put("/api/ti/equipamentos/1/patrimonio").header(HttpHeaders.AUTHORIZATION, admin)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"responsavel\": null}"))
@@ -502,7 +542,7 @@ class TiIntegrationTest {
 
     @Test
     void trocaSoOResponsavelMantendoADataEAObservacao() throws Exception {
-        responsavelRepo.save(new Responsavel(1, "Carla", LocalDate.of(2024, 1, 5), "obs", "carla.dias", Instant.now()));
+        dono("Computer", 1, "Carla", LocalDate.of(2024, 1, 5), "obs", null, null);
 
         mockMvc.perform(put("/api/ti/equipamentos/1/patrimonio").header(HttpHeaders.AUTHORIZATION, admin)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"responsavel\": \"Carlos Mendes\"}"))
@@ -589,44 +629,88 @@ class TiIntegrationTest {
                 .andExpect(jsonPath("$", hasSize(2))); // o excluído fica de fora
     }
 
-    // ---- Salas ----
+    // ---- Departamentos (1.14) ----
 
     @Test
-    void salaDoEquipamentoSaiDaPosicaoDaMesa() throws Exception {
-        long suporte = criarSala("{\"nome\":\"Suporte\",\"x\":0,\"y\":0,\"largura\":50,\"altura\":50,\"cor\":\"#ff8800\"}");
-        mockMvc.perform(put("/api/ti/mapa").header(HttpHeaders.AUTHORIZATION, admin)
-                .contentType(MediaType.APPLICATION_JSON).content("[{\"glpiId\":1,\"x\":10,\"y\":20}]")).andExpect(status().isOk());
+    void departamentoVemDoColaboradorDepoisDoItemDepoisSemDepartamento() throws Exception {
+        long suporte = criarDepartamento("{\"nome\":\"Suporte\",\"x\":0,\"y\":0,\"largura\":50,\"altura\":50,\"cor\":\"#ff8800\"}");
+        long diretoria = criarDepartamento("{\"nome\":\"Diretoria\",\"x\":50,\"y\":0,\"largura\":50,\"altura\":50}");
 
+        // sem responsável nem departamento no item
         mockMvc.perform(get("/api/ti/equipamentos").header(HttpHeaders.AUTHORIZATION, admin))
-                .andExpect(jsonPath("$.itens[0].sala.id").value(suporte))
-                .andExpect(jsonPath("$.itens[0].sala.nome").value("Suporte"))
-                .andExpect(jsonPath("$.itens[0].sala.cor").value("#FF8800"));
+                .andExpect(jsonPath("$.itens[0].departamento").doesNotExist());
 
-        // sala dentro da sala: vale a menor
-        long ilha = criarSala("{\"nome\":\"Ilha 1\",\"x\":5,\"y\":15,\"largura\":10,\"altura\":10}");
-        mockMvc.perform(get("/api/ti/equipamentos/1").header(HttpHeaders.AUTHORIZATION, admin))
-                .andExpect(jsonPath("$.sala.nome").value("Ilha 1"));
-
-        // mover a sala para longe da mesa
-        mockMvc.perform(put("/api/ti/salas/" + ilha).header(HttpHeaders.AUTHORIZATION, admin)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"nome\":\"Ilha 1\",\"x\":60,\"y\":60,\"largura\":10,\"altura\":10}"))
+        // departamento definido no item
+        mockMvc.perform(put("/api/ti/itens/computador/1/departamento").header(HttpHeaders.AUTHORIZATION, admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"departamentoId\": " + suporte + "}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.x").value(60.0));
+                .andExpect(jsonPath("$.nome").value("Suporte"))
+                .andExpect(jsonPath("$.origem").value("ITEM"));
         mockMvc.perform(get("/api/ti/equipamentos").header(HttpHeaders.AUTHORIZATION, admin))
-                .andExpect(jsonPath("$.itens[0].sala.nome").value("Suporte"));
+                .andExpect(jsonPath("$.itens[0].departamento.id").value(suporte))
+                .andExpect(jsonPath("$.itens[0].departamento.cor").value("#FF8800"))
+                .andExpect(jsonPath("$.itens[0].departamento.origem").value("ITEM"))
+                .andExpect(jsonPath("$.itens[0].sala.nome").value("Suporte")); // alias da 1.13
 
-        // apagar a sala deixa a mesa onde está, sem sala
-        mockMvc.perform(delete("/api/ti/salas/" + suporte).header(HttpHeaders.AUTHORIZATION, admin))
-                .andExpect(status().isNoContent());
+        // responsável sem departamento: continua o do item
+        Responsavel r = dono("Computer", 1, "Carlos Mendes", null, null, null, null);
+        mockMvc.perform(get("/api/ti/equipamentos/1").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$.departamento.nome").value("Suporte"))
+                .andExpect(jsonPath("$.departamento.origem").value("ITEM"));
+
+        // responsável com departamento: vale o do colaborador, e o do item não pode mais ser mudado
+        Colaborador carlos = colaboradorRepo.findById(r.getColaboradorId()).orElseThrow();
+        carlos.setDepartamentoId(diretoria);
+        colaboradorRepo.save(carlos);
+        mockMvc.perform(get("/api/ti/equipamentos/1").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$.departamento.nome").value("Diretoria"))
+                .andExpect(jsonPath("$.departamento.origem").value("COLABORADOR"));
+        mockMvc.perform(put("/api/ti/itens/computador/1/departamento").header(HttpHeaders.AUTHORIZATION, admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"departamentoId\": " + suporte + "}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.mensagem").value("O departamento vem do colaborador Carlos Mendes; mude no cadastro dele"));
+
+        // sem o responsável, volta o do item; null apaga o do item
+        responsavelRepo.deleteAll();
+        mockMvc.perform(put("/api/ti/itens/computador/1/departamento").header(HttpHeaders.AUTHORIZATION, admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"departamentoId\": null}"))
+                .andExpect(status().isOk());
         mockMvc.perform(get("/api/ti/equipamentos").header(HttpHeaders.AUTHORIZATION, admin))
-                .andExpect(jsonPath("$.itens[0].sala").doesNotExist());
-        mockMvc.perform(get("/api/ti/mapa").header(HttpHeaders.AUTHORIZATION, admin))
-                .andExpect(jsonPath("$[0].glpiId").value(1))
-                .andExpect(jsonPath("$[0].x").value(10.0));
-        mockMvc.perform(get("/api/ti/salas").header(HttpHeaders.AUTHORIZATION, admin))
-                .andExpect(jsonPath("$", hasSize(1)))
-                .andExpect(jsonPath("$[0].nome").value("Ilha 1"));
+                .andExpect(jsonPath("$.itens[0].departamento").doesNotExist());
+        assertThat(alteracaoRepo.findByGlpiIdOrderByEmDescIdDesc(1)).extracting(Alteracao::getCampo, Alteracao::getDe, Alteracao::getPara)
+                .containsExactly(tuple("departamento", "Suporte", null), tuple("departamento", null, "Suporte"));
+
+        // resumo por departamento: todos os departamentos, mais a linha sem departamento
+        mockMvc.perform(get("/api/ti/resumo").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$.porDepartamento[*].nome", contains("Diretoria", "Suporte", "Sem departamento")))
+                .andExpect(jsonPath("$.porDepartamento[2].id").doesNotExist())
+                .andExpect(jsonPath("$.porDepartamento[2].pcs").value(1))
+                .andExpect(jsonPath("$.porDepartamento[0].pcs").value(0));
+
+        // apagar pelo alias /salas tira o departamento do colaborador
+        mockMvc.perform(delete("/api/ti/salas/" + diretoria).header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isNoContent());
+        assertThat(colaboradorRepo.findById(carlos.getId()).orElseThrow().getDepartamentoId()).isNull();
+        mockMvc.perform(get("/api/ti/departamentos").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$[*].nome", contains("Suporte")));
+    }
+
+    @Test
+    void departamentosPadraoSoNaPrimeiraVez() {
+        parametroRepo.deleteAll();
+        assertThat(departamentoService.criarPadroes()).isEqualTo(5);
+        assertThat(departamentoRepo.findAll()).extracting(Departamento::getNome, Departamento::getY)
+                .containsExactlyInAnyOrder(tuple("Suporte", 0.0), tuple("Implantação", 0.0), tuple("Comercial", 0.0),
+                        tuple("Diretoria", 50.0), tuple("Estagiários", 50.0));
+        // a planta inteira: 3 em cima, 2 embaixo
+        double area = departamentoRepo.findAll().stream().mapToDouble(d -> d.getLargura() * d.getAltura()).sum();
+        assertThat(area).isCloseTo(10_000.0, org.assertj.core.api.Assertions.within(0.01));
+
+        // de novo, nada; nem depois de apagar todos
+        assertThat(departamentoService.criarPadroes()).isZero();
+        departamentoRepo.deleteAll();
+        assertThat(departamentoService.criarPadroes()).isZero();
+        assertThat(departamentoRepo.count()).isZero();
     }
 
     @Test
@@ -636,11 +720,11 @@ class TiIntegrationTest {
                 "{\"nome\":\"\",\"x\":0,\"y\":0,\"largura\":10,\"altura\":10}",          // sem nome
                 "{\"nome\":\"A\",\"x\":0,\"y\":0,\"largura\":0,\"altura\":10}",          // largura 0
                 "{\"nome\":\"A\",\"x\":0,\"y\":0,\"largura\":10,\"altura\":10,\"cor\":\"laranja\"}"}) {
-            mockMvc.perform(post("/api/ti/salas").header(HttpHeaders.AUTHORIZATION, admin)
+            mockMvc.perform(post("/api/ti/departamentos").header(HttpHeaders.AUTHORIZATION, admin)
                             .contentType(MediaType.APPLICATION_JSON).content(corpo))
                     .andExpect(status().isBadRequest());
         }
-        mockMvc.perform(get("/api/ti/salas/999").header(HttpHeaders.AUTHORIZATION, admin)).andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/ti/departamentos/999").header(HttpHeaders.AUTHORIZATION, admin)).andExpect(status().isNotFound());
         mockMvc.perform(delete("/api/ti/salas/999").header(HttpHeaders.AUTHORIZATION, admin)).andExpect(status().isNotFound());
     }
 
@@ -702,13 +786,30 @@ class TiIntegrationTest {
                 get("/api/ti/equipamentos/1/alteracoes"),
                 put("/api/ti/equipamentos/1/patrimonio").contentType(MediaType.APPLICATION_JSON).content("{}"),
                 get("/api/ti/salas"),
+                get("/api/ti/departamentos"),
+                get("/api/ti/colaboradores"),
                 get("/api/ti/mapa"),
                 put("/api/ti/mapa").contentType(MediaType.APPLICATION_JSON).content("[]")
         };
     }
 
-    private long criarSala(String corpo) throws Exception {
-        String resposta = mockMvc.perform(post("/api/ti/salas").header(HttpHeaders.AUTHORIZATION, admin)
+    /** Colaborador novo com o nome, responsável pelo item (1.14: o nome mora no colaborador). */
+    private Responsavel dono(String itemtype, int id, String nome, LocalDate desde, String observacao, String documento,
+                             Vinculo vinculo) {
+        Colaborador c = new Colaborador(nome, Instant.now());
+        c.setDocumento(documento);
+        c.setVinculo(vinculo);
+        c = colaboradorRepo.save(c);
+        return responsavelRepo.save(new Responsavel(itemtype, id, c.getId(), desde, observacao, "carla.dias", Instant.now()));
+    }
+
+    private Colaborador colaboradorDe(String itemtype, int id) {
+        Responsavel r = responsavelRepo.findById(new ResponsavelId(itemtype, id)).orElseThrow();
+        return colaboradorRepo.findById(r.getColaboradorId()).orElseThrow();
+    }
+
+    private long criarDepartamento(String corpo) throws Exception {
+        String resposta = mockMvc.perform(post("/api/ti/departamentos").header(HttpHeaders.AUTHORIZATION, admin)
                         .contentType(MediaType.APPLICATION_JSON).content(corpo))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();

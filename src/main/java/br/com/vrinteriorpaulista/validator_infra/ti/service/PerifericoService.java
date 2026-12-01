@@ -24,7 +24,7 @@ import java.util.Set;
 public class PerifericoService {
 
     private static final Set<String> CAMPOS_CADASTRO = Set.of("tipo", "nome", "fabricante", "modelo", "serie");
-    private static final Set<String> CAMPOS_PATRIMONIO = Set.of("patrimonio", "estadoId", "responsavel",
+    private static final Set<String> CAMPOS_PATRIMONIO = Set.of("patrimonio", "estadoId", "colaboradorId", "responsavel",
             "responsavelDesde", "responsavelObservacao", "responsavelDocumento", "responsavelVinculo", "aquisicao");
 
     private final GlpiClient glpi;
