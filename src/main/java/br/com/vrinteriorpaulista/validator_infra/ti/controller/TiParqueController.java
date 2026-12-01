@@ -128,8 +128,9 @@ public class TiParqueController {
     }
 
     @Operation(summary = "Edita o patrimônio de qualquer bem (grava no GLPI) e o responsável (no portal)",
-            description = "tipo: computador, monitor, periferico ou impressora. Mesmo corpo da 1.11; responde com a "
-                    + "linha do item na tela Patrimônio.")
+            description = "tipo: computador, monitor, periferico ou impressora. Mesmo corpo da 1.11, mais "
+                    + "responsavelDocumento (CPF ou CNPJ válido, com ou sem pontuação) e responsavelVinculo (CLT, PJ, "
+                    + "ESTAGIO, OUTRO); ausente não muda, null apaga. Responde com a linha do item na tela Patrimônio.")
     @PutMapping("/itens/{tipo}/{id}/patrimonio")
     public PatrimonioResponse.Item salvarPatrimonio(@PathVariable String tipo, @PathVariable int id,
                                                     @RequestBody JsonNode corpo) {
@@ -150,7 +151,7 @@ public class TiParqueController {
     }
 
     @Operation(summary = "Termo de responsabilidade do bem (num computador, com os periféricos ligados a ele)",
-            description = "400 sem responsável cadastrado. Fica na auditoria do item: \"termo gerado por ...\".")
+            description = "400 sem responsável ou sem o vínculo dele. Fica na auditoria do item: \"termo gerado por ...\".")
     @GetMapping(value = "/itens/{tipo}/{id}/termo.pdf", produces = MediaType.APPLICATION_PDF_VALUE)
     public ResponseEntity<byte[]> termo(@PathVariable String tipo, @PathVariable int id) {
         TipoItem t = TipoItem.doSlug(tipo);

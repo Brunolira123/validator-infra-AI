@@ -27,10 +27,18 @@ final class MapeadorItens {
      *
      * @param motivoOculto      null = visível; senão "ruído do agente" ou "tela do notebook"
      * @param serieNaoInformada só em monitores: série vazia ou só de zeros (o agente não leu a etiqueta)
+     * @param tipoOriginal      só em computadores: o tipo do GLPI quando era o da dock e virou "Notebook"; senão null
      */
     record ItemGlpi(TipoItem tipoItem, int id, String nome, String tipo, OrigemTipo tipoOrigem, String fabricante,
                     String modelo, String serie, String patrimonio, String estado, OrigemCadastro origem,
-                    String motivoOculto, boolean celularUsb, boolean serieNaoInformada) {
+                    String motivoOculto, boolean celularUsb, boolean serieNaoInformada, String tipoOriginal) {
+
+        ItemGlpi(TipoItem tipoItem, int id, String nome, String tipo, OrigemTipo tipoOrigem, String fabricante,
+                 String modelo, String serie, String patrimonio, String estado, OrigemCadastro origem,
+                 String motivoOculto, boolean celularUsb, boolean serieNaoInformada) {
+            this(tipoItem, id, nome, tipo, tipoOrigem, fabricante, modelo, serie, patrimonio, estado, origem, motivoOculto,
+                    celularUsb, serieNaoInformada, null);
+        }
 
         String chave() {
             return MapeadorItens.chave(tipoItem.itemtype(), id);
@@ -43,7 +51,7 @@ final class MapeadorItens {
         /** A tela embutida do notebook, que o agente cria como monitor: não é bem nem periférico. */
         ItemGlpi telaDoNotebook() {
             return new ItemGlpi(tipoItem, id, nome, tipo, tipoOrigem, fabricante, modelo, serie, patrimonio, estado, origem,
-                    TELA_DO_NOTEBOOK, celularUsb, false);
+                    TELA_DO_NOTEBOOK, celularUsb, false, tipoOriginal);
         }
     }
 
@@ -54,12 +62,21 @@ final class MapeadorItens {
     }
 
     static ItemGlpi item(TipoItem t, JsonNode n, ClassificadorPeriferico classificador) {
+        return item(t, n, classificador, TipoComputador.padrao());
+    }
+
+    static ItemGlpi item(TipoItem t, JsonNode n, ClassificadorPeriferico classificador, TipoComputador tipoComputador) {
         String nome = MapeadorGlpi.texto(n, "name");
         boolean agente = n.path("is_dynamic").asInt(0) == 1;
         String tipo;
+        String tipoOriginal = null;
         OrigemTipo origemTipo = OrigemTipo.GLPI;
         switch (t) {
-            case COMPUTADOR -> tipo = MapeadorGlpi.texto(n, "computertypes_id");
+            case COMPUTADOR -> {
+                TipoComputador.Tipo tc = tipoComputador.tipo(MapeadorGlpi.texto(n, "computertypes_id"));
+                tipo = tc.tipo();
+                tipoOriginal = tc.tipoOriginal();
+            }
             case MONITOR -> tipo = "Monitor";
             case IMPRESSORA -> tipo = "Impressora";
             default -> {
@@ -76,14 +93,19 @@ final class MapeadorItens {
                 textoDeDropdown(n, t.campoModelo()), serie, MapeadorGlpi.texto(n, "otherserial"),
                 textoDeDropdown(n, "states_id"), agente ? OrigemCadastro.AGENTE : OrigemCadastro.MANUAL,
                 ruido ? RUIDO : null, t == TipoItem.PERIFERICO && ClassificadorPeriferico.celularUsb(nome, agente),
-                t == TipoItem.MONITOR && ClassificadorPeriferico.serieNaoInformada(serie));
+                t == TipoItem.MONITOR && ClassificadorPeriferico.serieNaoInformada(serie), tipoOriginal);
     }
 
     /** Lista em lote: sem templates e sem os da lixeira. */
     static List<ItemGlpi> itens(TipoItem t, JsonNode lote, ClassificadorPeriferico classificador) {
+        return itens(t, lote, classificador, TipoComputador.padrao());
+    }
+
+    static List<ItemGlpi> itens(TipoItem t, JsonNode lote, ClassificadorPeriferico classificador,
+                                TipoComputador tipoComputador) {
         return MapeadorGlpi.itens(lote).stream()
                 .filter(n -> n.isObject() && n.path("is_template").asInt(0) != 1 && n.path("is_deleted").asInt(0) != 1)
-                .map(n -> item(t, n, classificador))
+                .map(n -> item(t, n, classificador, tipoComputador))
                 .filter(i -> i.id() > 0)
                 .toList();
     }

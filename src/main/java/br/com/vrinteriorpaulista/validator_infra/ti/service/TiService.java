@@ -448,9 +448,8 @@ public class TiService {
 
         EquipamentoResumoResponse resumo(LocalDate hoje) {
             EquipamentoGlpi e = equipamento;
-            ResponsavelDto r = responsavel == null ? null
-                    : new ResponsavelDto(responsavel.getNome(), responsavel.getDesde(), responsavel.getObservacao());
-            return new EquipamentoResumoResponse(e.id(), e.nome(), e.tipo(), e.fabricante(), e.modelo(), e.serie(),
+            ResponsavelDto r = ResponsavelDto.de(responsavel);
+            return new EquipamentoResumoResponse(e.id(), e.nome(), e.tipo(), e.tipoOriginal(), e.fabricante(), e.modelo(), e.serie(),
                     e.patrimonio(), e.estado(), r, e.usuarioLogado(), e.usuario(), e.usuarioOrigem(), e.local(), sala,
                     e.ultimaColeta(), e.ultimoBoot(), e.sistema(), e.discoUsoPct(), e.garantiaAte(), e.idadeAnos(hoje),
                     e.idadeOrigem(), RegrasAlerta.status(alertas), alertas);

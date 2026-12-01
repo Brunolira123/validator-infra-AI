@@ -19,10 +19,11 @@ public record PatrimonioResponse(boolean fonteDisponivel, Instant atualizadoEm, 
 
     /**
      * @param tipo        tipo do bem: tipo do computador (Notebook, Desktop), do periférico (Mouse), Monitor ou Impressora
+     * @param tipoOriginal num computador, o tipo que veio do GLPI quando foi trocado por "Notebook" (dock); senão null
      * @param responsavel o do item ou, num periférico, o do computador ligado (responsavelHerdado=true)
      * @param sala        a da mesa do computador (o periférico herda a do computador ligado)
      */
-    public record Item(String itemtype, int id, String nome, String tipo, String patrimonio, ResponsavelDto responsavel,
+    public record Item(String itemtype, int id, String nome, String tipo, String tipoOriginal, String patrimonio, ResponsavelDto responsavel,
                        boolean responsavelHerdado, SalaResumo sala, String estado, BigDecimal valor, LocalDate dataCompra,
                        String notaFiscal, LocalDate garantiaAte) {}
 }

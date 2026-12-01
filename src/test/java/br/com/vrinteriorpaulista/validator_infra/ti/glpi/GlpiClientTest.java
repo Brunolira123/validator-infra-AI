@@ -50,6 +50,7 @@ class GlpiClientTest {
     private static final String FORNECEDORES = BASE + "/Supplier?range=0-999";
     private static final String SEM_DIREITO = "[\"ERROR_GLPI_UPDATE\",[{\"1\":false,"
             + "\"message\":\"You don't have permission to perform this action.\"}]]";
+    private static final String SEM_LEITURA = "[\"ERROR_RIGHT_MISSING\",\"You don't have permission to perform this action.\"]";
     private static final String SISTEMAS = BASE + "/Computer/1/Item_OperatingSystem?expand_dropdowns=true";
     private static final String SISTEMAS_LOTE = BASE + "/Item_OperatingSystem?range=0-999&expand_dropdowns=true";
     private static final String ANTIVIRUS = BASE + "/Computer/1/ItemAntivirus?expand_dropdowns=true";
@@ -236,12 +237,13 @@ class GlpiClientTest {
     }
 
     @Test
-    void semPermissaoNoAntivirusAFichaSegueSemEleENaoAbreOutraSessao() {
+    void semPermissaoNoAntivirusTentaNumaSessaoNovaEAFichaSegueSemEle() {
         montar(false);
         servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-2"));
         servidor.expect(once(), requestTo(FICHA)).andRespond(json(Fixtures.texto("ficha.json")));
         servidor.expect(once(), requestTo(SISTEMAS)).andRespond(json(Fixtures.texto("sistema-operacional.json")));
-        servidor.expect(once(), requestTo(ANTIVIRUS))
+        servidor.expect(times(2), requestTo(ANTIVIRUS))
                 .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON)
                         .body("[\"ERROR_RIGHT_MISSING\",\"You don't have permission to perform this action.\"]"));
 
@@ -318,13 +320,82 @@ class GlpiClientTest {
         montar(true);
         servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
         servidor.expect(once(), requestTo(BASE + "/DeviceFirmware?range=0-999&expand_dropdowns=true"))
-                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON)
-                        .body("[\"ERROR_RIGHT_MISSING\",\"You don't have permission to perform this action.\"]"));
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON).body(SEM_LEITURA));
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-2"));
+        servidor.expect(once(), requestTo(BASE + "/DeviceFirmware?range=0-999&expand_dropdowns=true"))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON).body(SEM_LEITURA));
 
         DadoGlpi<JsonNode> firmwares = glpi.firmwares();
 
         assertThat(firmwares.fonteDisponivel()).isTrue();
         assertThat(firmwares.dados()).isEmpty();
+        servidor.verify();
+    }
+
+    // ---- Leitura sem direito (1.13.1) ----
+
+    private static final String ESTADOS = BASE + "/State?range=0-999";
+    private static final String TIPOS_PERIFERICO = BASE + "/PeripheralType?range=0-999";
+
+    @Test
+    void leituraSemDireitoTentaUmaVezNumaSessaoNovaEDepoisResponde403() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(once(), requestTo(ESTADOS)).andExpect(header("Session-Token", "sessao-1"))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON).body(SEM_LEITURA));
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-2"));
+        servidor.expect(once(), requestTo(ESTADOS)).andExpect(header("Session-Token", "sessao-2"))
+                .andRespond(withStatus(HttpStatus.FORBIDDEN).contentType(MediaType.APPLICATION_JSON).body(SEM_LEITURA));
+        // uma terceira sessão faria o MockRestServiceServer falhar com requisição inesperada
+
+        assertThatThrownBy(() -> glpi.estados())
+                .isInstanceOf(GlpiSemPermissaoDeLeituraException.class)
+                .isInstanceOf(ServicoIndisponivelException.class) // as telas que juntam dados seguem sem ele
+                .hasMessage("O usuário do portal no GLPI não tem permissão para ler os estados. "
+                        + "Confira o perfil Portal no GLPI");
+        servidor.verify();
+    }
+
+    @Test
+    void direitoDadoNoGlpiValeNaSessaoNovaSemReiniciar() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        // a sessão 1 foi aberta antes de o perfil Portal ganhar o direito
+        servidor.expect(once(), requestTo(TIPOS_PERIFERICO)).andExpect(header("Session-Token", "sessao-1"))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON).body(SEM_LEITURA));
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-2"));
+        servidor.expect(once(), requestTo(TIPOS_PERIFERICO)).andExpect(header("Session-Token", "sessao-2"))
+                .andRespond(json("[{\"id\":2,\"name\":\"Mouse\"}]"));
+        // e a sessão nova fica para as próximas leituras
+        servidor.expect(once(), requestTo(FORNECEDORES)).andExpect(header("Session-Token", "sessao-2"))
+                .andRespond(json("[]"));
+
+        DadoGlpi<JsonNode> tipos = glpi.tiposPeriferico();
+        glpi.fornecedores();
+
+        assertThat(tipos.fonteDisponivel()).isTrue();
+        assertThat(tipos.dados().get(0).path("name").asString()).isEqualTo("Mouse");
+        servidor.verify();
+    }
+
+    @Test
+    void leituraSemDireitoNaoUsaOCacheVencidoNemEsperaUmMinuto() {
+        montar(true);
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
+        servidor.expect(once(), requestTo(FORNECEDORES)).andRespond(json("[{\"id\":3,\"name\":\"Dell\"}]"));
+        servidor.expect(once(), requestTo(FORNECEDORES))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON).body(SEM_LEITURA));
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-2"));
+        servidor.expect(once(), requestTo(FORNECEDORES))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON).body(SEM_LEITURA));
+        servidor.expect(once(), requestTo(FORNECEDORES)).andRespond(json("[]"));
+
+        glpi.fornecedores();
+        relogio.avancar(Duration.ofMinutes(6));
+        assertThatThrownBy(() -> glpi.fornecedores()).isInstanceOf(GlpiSemPermissaoDeLeituraException.class)
+                .hasMessageContaining("ler os fornecedores");
+        // não é GLPI fora do ar: a próxima leitura vai ao GLPI na hora
+        assertThat(glpi.fornecedores().dados()).isEmpty();
         servidor.verify();
     }
 
@@ -427,13 +498,16 @@ class GlpiClientTest {
         montar(true);
         servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
         servidor.expect(once(), requestTo(BASE + "/Peripheral")).andExpect(method(POST))
-                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON)
-                        .body("[\"ERROR_RIGHT_MISSING\",\"You don't have permission to perform this action.\"]"));
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON).body(SEM_LEITURA));
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-2"));
+        servidor.expect(once(), requestTo(BASE + "/Peripheral")).andExpect(method(POST))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON).body(SEM_LEITURA));
 
         assertThatThrownBy(() -> glpi.criarItem("Peripheral", Map.of("name", "X")))
                 .isInstanceOf(GlpiSemPermissaoException.class)
                 .hasMessage("O usuário do portal no GLPI não tem permissão para cadastrar o periférico. "
                         + "Confira os direitos do perfil Portal no GLPI.");
+        servidor.verify();
     }
 
     @Test
@@ -441,9 +515,12 @@ class GlpiClientTest {
         montar(true);
         servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-1"));
         servidor.expect(once(), requestTo(BASE + "/Printer?expand_dropdowns=true&range=0-999"))
-                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON)
-                        .body("[\"ERROR_RIGHT_MISSING\",\"You don't have permission to perform this action.\"]"));
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON).body(SEM_LEITURA));
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-2"));
+        servidor.expect(once(), requestTo(BASE + "/Printer?expand_dropdowns=true&range=0-999"))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON).body(SEM_LEITURA));
         servidor.expect(once(), requestTo(BASE + "/Monitor?expand_dropdowns=true&range=0-999"))
+                .andExpect(header("Session-Token", "sessao-2"))
                 .andRespond(json(Fixtures.texto("monitores.json")));
 
         assertThat(glpi.itens("Printer").dados()).isEmpty();
@@ -552,10 +629,14 @@ class GlpiClientTest {
         // update sem direito: o GLPI responde 400 ERROR_GLPI_UPDATE com a mensagem de permissão
         servidor.expect(once(), requestTo(BASE + "/Computer/1")).andExpect(method(PUT))
                 .andRespond(withStatus(HttpStatus.BAD_REQUEST).contentType(MediaType.APPLICATION_JSON).body(SEM_DIREITO));
-        // create sem direito: 401 ERROR_RIGHT_MISSING, sem abrir outra sessão
+        // create sem direito: 401 ERROR_RIGHT_MISSING, também numa sessão nova
         servidor.expect(once(), requestTo(BASE + "/Infocom")).andExpect(method(POST))
-                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON)
-                        .body("[\"ERROR_RIGHT_MISSING\",\"You don't have permission to perform this action.\"]"));
+                .andExpect(header("Session-Token", "sessao-1"))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON).body(SEM_LEITURA));
+        servidor.expect(once(), requestTo(SESSAO)).andRespond(sessao("sessao-2"));
+        servidor.expect(once(), requestTo(BASE + "/Infocom")).andExpect(method(POST))
+                .andExpect(header("Session-Token", "sessao-2"))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).contentType(MediaType.APPLICATION_JSON).body(SEM_LEITURA));
 
         assertThatThrownBy(() -> glpi.atualizarComputador(1, Map.of("otherserial", "X")))
                 .isInstanceOf(GlpiSemPermissaoException.class)

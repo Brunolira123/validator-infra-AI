@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Termo de responsabilidade de equipamento (TI Interna), sobre o timbrado oficial, com o mesmo esquema do cronograma:
+  Termo de responsabilidade de equipamento (TI Interna), sobre o timbrado sem endereço (timbrado-vrip.jpg), com o
+  mesmo esquema do cronograma:
   página sem margens para o timbrado cobrir a folha; área útil garantida pelo pageHeader de 95pt (a partir da 2ª
   página; na 1ª o título reserva o topo) e pelo pageFooter de 90pt; na horizontal, o conteúdo vai de x=40 a x=555.
-  O texto padrão vem de relatorios/termo-texto.txt (ou de app.ti.termo.texto), lido a cada termo.
+  O texto padrão vem de relatorios/termo-texto.txt (ou de app.ti.termo.texto), lido a cada termo. O rodapé de texto
+  (endereço à esquerda, telefone e site à direita) fica onde estava o endereço do timbrado antigo, na mesma cor,
+  fora da área útil; vem de app.ti.empresa.* e o que estiver vazio não é impresso.
 -->
 <jasperReport name="termo" language="java" pageWidth="595" pageHeight="842" columnWidth="595"
               leftMargin="0" rightMargin="0" topMargin="0" bottomMargin="0"
@@ -16,7 +19,11 @@
 	<parameter name="EMITIDO_EM" class="java.lang.String"/>
 	<parameter name="TEXTO" class="java.lang.String"/>
 	<parameter name="LOCAL_DATA" class="java.lang.String"/>
+	<parameter name="TIMBRADO" class="java.lang.String"/>
 	<parameter name="EMPRESA" class="java.lang.String"/>
+	<parameter name="EMPRESA_BLOCO" class="java.lang.String"/>
+	<parameter name="RODAPE_ESQUERDA" class="java.lang.String"/>
+	<parameter name="RODAPE_DIREITA" class="java.lang.String"/>
 	<parameter name="VALOR_TOTAL" class="java.lang.String"/>
 	<field name="tipo" class="java.lang.String"/>
 	<field name="descricao" class="java.lang.String"/>
@@ -28,7 +35,7 @@
 	</variable>
 	<background height="842">
 		<element kind="image" x="0" y="0" width="595" height="842" scaleImage="FillFrame" hImageAlign="Center" vImageAlign="Middle">
-			<expression><![CDATA["relatorios/timbrado-confidencial.jpg"]]></expression>
+			<expression><![CDATA[$P{TIMBRADO}]]></expression>
 		</element>
 	</background>
 	<pageHeader height="95">
@@ -38,8 +45,9 @@
 		<element kind="staticText" x="40" y="95" width="515" height="24" fontSize="17.0" bold="true" forecolor="#222222">
 			<text><![CDATA[Termo de Responsabilidade de Equipamento]]></text>
 		</element>
-		<element kind="textField" x="40" y="121" width="515" height="16" fontSize="10.5" forecolor="#344054" textAdjust="StretchHeight">
-			<expression><![CDATA[$P{EMPRESA}]]></expression>
+		<element kind="textField" key="empresa" x="40" y="121" width="515" height="16" fontSize="10.5" forecolor="#344054" textAdjust="StretchHeight">
+			<printWhenExpression><![CDATA[$P{EMPRESA_BLOCO} != null]]></printWhenExpression>
+			<expression><![CDATA[$P{EMPRESA_BLOCO}]]></expression>
 		</element>
 		<element kind="staticText" x="40" y="149" width="250" height="11" style="Rotulo" positionType="Float">
 			<text><![CDATA[Responsável]]></text>
@@ -107,7 +115,17 @@
 			<expression><![CDATA["Página " + $V{PAGINA} + " de " + $V{PAGE_NUMBER}]]></expression>
 		</element>
 	</columnFooter>
-	<pageFooter height="90"/>
+	<!-- Rodapé de texto onde ficava o do timbrado antigo (base em ~816pt), de x=35 a x=560 -->
+	<pageFooter height="90">
+		<element kind="textField" key="rodape-esquerda" x="35" y="54" width="350" height="12" fontSize="8.0" forecolor="#E0922F" textAdjust="ScaleFont">
+			<printWhenExpression><![CDATA[$P{RODAPE_ESQUERDA} != null]]></printWhenExpression>
+			<expression><![CDATA[$P{RODAPE_ESQUERDA}]]></expression>
+		</element>
+		<element kind="textField" key="rodape-direita" x="390" y="54" width="170" height="12" fontSize="8.0" forecolor="#E0922F" hTextAlign="Right" textAdjust="ScaleFont">
+			<printWhenExpression><![CDATA[$P{RODAPE_DIREITA} != null]]></printWhenExpression>
+			<expression><![CDATA[$P{RODAPE_DIREITA}]]></expression>
+		</element>
+	</pageFooter>
 	<summary height="200">
 		<element kind="textField" x="40" y="6" width="513" height="14" bold="true" hTextAlign="Right">
 			<printWhenExpression><![CDATA[$P{VALOR_TOTAL} != null]]></printWhenExpression>
@@ -131,7 +149,7 @@
 		<element kind="line" x="325" y="140" width="230" height="1" positionType="Float">
 			<pen lineWidth="0.75" lineColor="#1F2937"/>
 		</element>
-		<element kind="textField" x="325" y="144" width="230" height="14" hTextAlign="Center" bold="true" positionType="Float">
+		<element kind="textField" x="325" y="144" width="230" height="14" hTextAlign="Center" bold="true" positionType="Float" textAdjust="ScaleFont">
 			<expression><![CDATA[$P{EMPRESA}]]></expression>
 		</element>
 		<element kind="staticText" x="325" y="158" width="230" height="11" style="Rotulo" hTextAlign="Center" positionType="Float">

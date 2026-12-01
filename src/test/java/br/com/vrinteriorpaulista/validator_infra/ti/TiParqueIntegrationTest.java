@@ -7,9 +7,11 @@ import br.com.vrinteriorpaulista.validator_infra.repository.UsuarioRepository;
 import br.com.vrinteriorpaulista.validator_infra.ti.entity.Alteracao;
 import br.com.vrinteriorpaulista.validator_infra.ti.entity.Responsavel;
 import br.com.vrinteriorpaulista.validator_infra.ti.entity.ResponsavelId;
+import br.com.vrinteriorpaulista.validator_infra.ti.entity.Vinculo;
 import br.com.vrinteriorpaulista.validator_infra.ti.glpi.DadoGlpi;
 import br.com.vrinteriorpaulista.validator_infra.ti.glpi.GlpiClient;
 import br.com.vrinteriorpaulista.validator_infra.ti.glpi.GlpiClientTestes;
+import br.com.vrinteriorpaulista.validator_infra.ti.glpi.GlpiSemPermissaoDeLeituraException;
 import br.com.vrinteriorpaulista.validator_infra.ti.glpi.GlpiSemPermissaoException;
 import br.com.vrinteriorpaulista.validator_infra.ti.repository.AlteracaoRepository;
 import br.com.vrinteriorpaulista.validator_infra.ti.repository.MesaRepository;
@@ -135,7 +137,8 @@ class TiParqueIntegrationTest {
     @EnumSource(value = Perfil.class, names = {"ADMIN", "DIRETORIA"})
     void adminEDiretoriaPassam(Perfil perfil) throws Exception {
         String t = token(usuario(perfil), "senha123");
-        responsavelRepo.save(new Responsavel(1, "Carlos Mendes", null, null, "carla.dias", Instant.now()));
+        responsavelRepo.save(comVinculo(new Responsavel(1, "Carlos Mendes", null, null, "carla.dias", Instant.now()), null,
+                Vinculo.CLT));
         for (MockHttpServletRequestBuilder req : leituras()) {
             mockMvc.perform(req.header(HttpHeaders.AUTHORIZATION, t)).andExpect(status().isOk());
         }
@@ -557,10 +560,10 @@ class TiParqueIntegrationTest {
         String texto = new String(csv, StandardCharsets.UTF_8).substring(1);
         List<String> linhas = List.of(texto.split("\r\n"));
         assertThat(linhas).hasSize(7);
-        assertThat(linhas.get(0)).isEqualTo("Item;ID;Nome;Tipo;Patrimônio;Responsável;Sala;Estado;Valor;Data de compra;"
+        assertThat(linhas.get(0)).isEqualTo("Item;ID;Nome;Tipo;Patrimônio;Responsável;Documento do responsável;Vínculo;Sala;Estado;Valor;Data de compra;"
                 + "Nota fiscal;Garantia até");
-        assertThat(linhas.get(1)).isEqualTo("computador;1;NOTE FINANCEIRO 01;Notebook;;;;;5890,00;15/03/2023;18.442;15/03/2026");
-        assertThat(linhas).anySatisfy(l -> assertThat(l).startsWith("periferico;5;Mouse óptico M90;Mouse;000201;;;Em uso;89,90;10/01/2025;NF 2211;"));
+        assertThat(linhas.get(1)).isEqualTo("computador;1;NOTE FINANCEIRO 01;Notebook;;;;;;;5890,00;15/03/2023;18.442;15/03/2026");
+        assertThat(linhas).anySatisfy(l -> assertThat(l).startsWith("periferico;5;Mouse óptico M90;Mouse;000201;;;;;Em uso;89,90;10/01/2025;NF 2211;"));
     }
 
     @Test
@@ -736,8 +739,165 @@ class TiParqueIntegrationTest {
     }
 
     @Test
+    void termoSemVinculoResponde400() throws Exception {
+        responsavelRepo.save(comVinculo(new Responsavel(1, "Carlos Mendes", null, null, "carla.dias", Instant.now()),
+                "12345678909", null));
+
+        mockMvc.perform(get("/api/ti/itens/computador/1/termo.pdf").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.mensagem").value("Defina o vínculo do responsável (CLT, PJ…) antes de gerar o termo"));
+        assertThat(alteracaoRepo.count()).isZero();
+    }
+
+    // ---- Documento e vínculo do responsável (1.13.1) ----
+
+    @Test
+    void documentoEVinculoDoResponsavelMascaradosNaRespostaENaAuditoria() throws Exception {
+        when(glpi.itemAtual("Monitor", 3)).thenAnswer(i ->
+                json("{\"id\":3,\"name\":\"DELL P2419H\",\"otherserial\":null,\"states_id\":0,\"is_dynamic\":1,\"_infocoms\":[]}"));
+
+        mockMvc.perform(put("/api/ti/itens/monitor/3/patrimonio").header(HttpHeaders.AUTHORIZATION, admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"responsavel\": \"Ana Paula\", "
+                                + "\"responsavelDocumento\": \"123.456.789-09\", \"responsavelVinculo\": \"CLT\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.responsavel.nome").value("Ana Paula"))
+                .andExpect(jsonPath("$.responsavel.documento").value("***.456.789-**"))
+                .andExpect(jsonPath("$.responsavel.documentoTipo").value("CPF"))
+                .andExpect(jsonPath("$.responsavel.vinculo").value("CLT"))
+                .andExpect(content().string(not(containsString("12345678909"))))
+                .andExpect(content().string(not(containsString("123.456.789-09"))));
+
+        Responsavel salvo = responsavelRepo.findById(new ResponsavelId("Monitor", 3)).orElseThrow();
+        assertThat(salvo.getDocumento()).isEqualTo("12345678909"); // só dígitos no banco
+        assertThat(salvo.getVinculo()).isEqualTo(Vinculo.CLT);
+        assertThat(alteracaoRepo.findByItemtypeAndGlpiIdOrderByEmDescIdDesc("Monitor", 3))
+                .extracting(Alteracao::getCampo, Alteracao::getDe, Alteracao::getPara)
+                .containsExactlyInAnyOrder(tuple("responsavel", null, "Ana Paula"),
+                        tuple("responsavelDocumento", null, "***.456.789-**"),
+                        tuple("responsavelVinculo", null, "CLT"));
+
+        // ausente não muda; troca por um CNPJ e PJ
+        mockMvc.perform(put("/api/ti/itens/monitor/3/patrimonio").header(HttpHeaders.AUTHORIZATION, admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"responsavelObservacao\": \"Com cabo HDMI\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.responsavel.documento").value("***.456.789-**"))
+                .andExpect(jsonPath("$.responsavel.vinculo").value("CLT"));
+        mockMvc.perform(put("/api/ti/itens/monitor/3/patrimonio").header(HttpHeaders.AUTHORIZATION, admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"responsavelDocumento\": \"12345678000195\", \"responsavelVinculo\": \"pj\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.responsavel.documento").value("**.345.678/0001-**"))
+                .andExpect(jsonPath("$.responsavel.documentoTipo").value("CNPJ"))
+                .andExpect(jsonPath("$.responsavel.vinculo").value("PJ"));
+        assertThat(alteracaoRepo.findByItemtypeAndGlpiIdOrderByEmDescIdDesc("Monitor", 3))
+                .filteredOn(a -> a.getCampo().equals("responsavelDocumento"))
+                .extracting(Alteracao::getDe, Alteracao::getPara)
+                .contains(tuple("***.456.789-**", "**.345.678/0001-**"));
+        mockMvc.perform(get("/api/ti/itens/monitor/3/alteracoes").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(content().string(not(containsString("12345678000195"))));
+
+        // na lista, no CSV e no patrimônio, mascarado
+        mockMvc.perform(get("/api/ti/patrimonio").param("tipo", "monitor").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$.itens[?(@.id == 3)].responsavel.documento").value(hasItem("**.345.678/0001-**")))
+                .andExpect(jsonPath("$.itens[?(@.id == 3)].responsavel.documentoTipo").value(hasItem("CNPJ")));
+        String csv = mockMvc.perform(get("/api/ti/patrimonio.csv").header(HttpHeaders.AUTHORIZATION, admin))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertThat(csv).contains("monitor;3;DELL P2419H;Monitor;;Ana Paula;**.345.678/0001-**;PJ;")
+                .doesNotContain("12345678000195");
+
+        // null apaga
+        mockMvc.perform(put("/api/ti/itens/monitor/3/patrimonio").header(HttpHeaders.AUTHORIZATION, admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"responsavelDocumento\": null, \"responsavelVinculo\": null}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.responsavel.nome").value("Ana Paula"))
+                .andExpect(jsonPath("$.responsavel.documento").doesNotExist())
+                .andExpect(jsonPath("$.responsavel.documentoTipo").doesNotExist())
+                .andExpect(jsonPath("$.responsavel.vinculo").doesNotExist());
+        assertThat(responsavelRepo.findById(new ResponsavelId("Monitor", 3)).orElseThrow())
+                .extracting(Responsavel::getDocumento, Responsavel::getVinculo).containsExactly(null, null);
+    }
+
+    @Test
+    void cpfOuCnpjInvalidoEVinculoDesconhecidoSao400SemGravarNada() throws Exception {
+        when(glpi.itemAtual("Monitor", 3)).thenAnswer(i ->
+                json("{\"id\":3,\"name\":\"DELL P2419H\",\"otherserial\":null,\"states_id\":0,\"is_dynamic\":1,\"_infocoms\":[]}"));
+
+        for (String documento : new String[]{"123.456.789-00", "12.345.678/0001-90", "111.111.111-11", "1234"}) {
+            mockMvc.perform(put("/api/ti/itens/monitor/3/patrimonio").header(HttpHeaders.AUTHORIZATION, admin)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"patrimonio\": \"000151\", \"responsavel\": "
+                                    + "\"Ana Paula\", \"responsavelDocumento\": \"" + documento + "\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.mensagem", startsWith("responsavelDocumento inválido")));
+        }
+        mockMvc.perform(put("/api/ti/itens/monitor/3/patrimonio").header(HttpHeaders.AUTHORIZATION, admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"responsavel\": \"Ana Paula\", \"responsavelVinculo\": \"SOCIO\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.mensagem").value("responsavelVinculo deve ser CLT, PJ, ESTAGIO ou OUTRO"));
+        // documento sem responsável
+        mockMvc.perform(put("/api/ti/itens/monitor/3/patrimonio").header(HttpHeaders.AUTHORIZATION, admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"responsavelDocumento\": \"123.456.789-09\"}"))
+                .andExpect(status().isBadRequest());
+
+        verify(glpi, never()).atualizarItem(anyString(), anyInt(), any());
+        assertThat(responsavelRepo.count()).isZero();
+        assertThat(alteracaoRepo.count()).isZero();
+    }
+
+    @Test
+    void aliasDoComputadorAceitaDocumentoEVinculo() throws Exception {
+        mockMvc.perform(put("/api/ti/equipamentos/1/patrimonio").header(HttpHeaders.AUTHORIZATION, admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"responsavel\": \"Carlos Mendes\", "
+                                + "\"responsavelDocumento\": \"12345678909\", \"responsavelVinculo\": \"ESTAGIO\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.responsavel.documento").value("***.456.789-**"))
+                .andExpect(jsonPath("$.responsavel.vinculo").value("ESTAGIO"));
+        mockMvc.perform(get("/api/ti/equipamentos/1").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$.responsavel.documentoTipo").value("CPF"));
+    }
+
+    // ---- Notebook coletado na dock (1.13.1) ----
+
+    @Test
+    void computadorComTipoDaDockViraNotebookComOTipoOriginal() throws Exception {
+        when(glpi.computadores()).thenAnswer(i -> {
+            ArrayNode pcs = (ArrayNode) Fixtures.computadores().deepCopy();
+            ((ObjectNode) pcs.get(0)).put("computertypes_id", "Docking Station");
+            return dado(pcs);
+        });
+
+        mockMvc.perform(get("/api/ti/patrimonio").param("tipo", "Notebook").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$.itens[0].nome").value("NOTE FINANCEIRO 01"))
+                .andExpect(jsonPath("$.itens[0].tipo").value("Notebook"))
+                .andExpect(jsonPath("$.itens[0].tipoOriginal").value("Docking Station"));
+        mockMvc.perform(get("/api/ti/patrimonio").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(jsonPath("$.itens[0].tipo").value("Notebook"))
+                .andExpect(jsonPath("$.itens[1].nome").value("DELL P2419H"))
+                .andExpect(jsonPath("$.itens[1].tipoOriginal").doesNotExist());
+    }
+
+    // ---- GLPI sem direito de leitura (1.13.1) ----
+
+    @Test
+    void leituraSemDireitoNoGlpiResponde403ComOQueFaltou() throws Exception {
+        when(glpi.estados()).thenThrow(new GlpiSemPermissaoDeLeituraException("os estados", null));
+        when(glpi.tiposPeriferico()).thenThrow(new GlpiSemPermissaoDeLeituraException("os tipos de periférico", null));
+
+        mockMvc.perform(get("/api/ti/estados").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.mensagem").value("O usuário do portal no GLPI não tem permissão para ler os estados. "
+                        + "Confira o perfil Portal no GLPI"));
+        mockMvc.perform(get("/api/ti/tipos-periferico").header(HttpHeaders.AUTHORIZATION, admin))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.mensagem").value("O usuário do portal no GLPI não tem permissão para ler os tipos de "
+                        + "periférico. Confira o perfil Portal no GLPI"));
+    }
+
+    @Test
     void termoDoComputadorComOsPerifericosLigados() throws Exception {
-        responsavelRepo.save(new Responsavel(1, "Carlos Mendes", LocalDate.of(2025, 3, 2), null, "carla.dias", Instant.now()));
+        responsavelRepo.save(comVinculo(new Responsavel(1, "Carlos Mendes", LocalDate.of(2025, 3, 2), null, "carla.dias",
+                Instant.now()), "12345678909", Vinculo.CLT));
 
         byte[] pdf = mockMvc.perform(get("/api/ti/itens/computador/1/termo.pdf").header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(status().isOk())
@@ -750,7 +910,9 @@ class TiParqueIntegrationTest {
                 "Notebook", "R$ 5.890,00",
                 // ligados ao PC 1 e visíveis: monitor DELL, headset e mouse
                 "DELL P2419H", "Jabra Evolve2 40", "Mouse óptico M90", "000201", "R$ 89,90", "Valor total: R$ 5.979,90",
-                "Declaro que recebi da VR Interior Paulista", "Limeira, ")
+                "Empresa: VR UNIDADE INTERIOR PAULISTA LTDA - ME · CNPJ 52.037.724/0001-03",
+                "Eu, Carlos Mendes, inscrito(a) no CPF sob o nº 123.456.789-09, declaro que recebi da VR UNIDADE",
+                "regime CLT", "Limeira, ", "R. Presidente Prudente, 389", "www.vrsoft.com.br")
                 // o ruído (leitor, composite, celular) e o que não está ligado ao PC ficam de fora
                 .doesNotContain("USB Composite", "multicard", "MTP", "LG 24MK430H", "Nobreak", "HP LaserJet");
         assertThat(alteracaoRepo.findByItemtypeAndGlpiIdOrderByEmDescIdDesc("Computer", 1))
@@ -765,13 +927,15 @@ class TiParqueIntegrationTest {
 
     @Test
     void termoDeUmMonitorSemPerifericos() throws Exception {
-        responsavelRepo.save(new Responsavel("Monitor", 4, "Ana Paula", null, null, "carla.dias", Instant.now()));
+        responsavelRepo.save(comVinculo(new Responsavel("Monitor", 4, "Consultoria Silva", null, null, "carla.dias",
+                Instant.now()), "12345678000195", Vinculo.PJ));
 
         byte[] pdf = mockMvc.perform(get("/api/ti/itens/monitor/4/termo.pdf").header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsByteArray();
 
-        assertThat(textoDoPdf(pdf)).contains("Ana Paula", "LG 24MK430H", "000150", "R$ 799,00")
+        assertThat(textoDoPdf(pdf)).contains("Consultoria Silva", "inscrito(a) no CNPJ sob o nº 12.345.678/0001-95",
+                        "pessoa jurídica", "LG 24MK430H", "000150", "R$ 799,00")
                 .doesNotContain("NOTE FINANCEIRO 01", "Jabra", "Mouse óptico");
         assertThat(alteracaoRepo.findByItemtypeAndGlpiIdOrderByEmDescIdDesc("Monitor", 4))
                 .extracting(Alteracao::getCampo).containsExactly("termo");
@@ -779,13 +943,16 @@ class TiParqueIntegrationTest {
 
     @Test
     void termoDoPerifericoComOResponsavelDoComputador() throws Exception {
-        responsavelRepo.save(new Responsavel(1, "Carlos Mendes", null, null, "carla.dias", Instant.now()));
+        responsavelRepo.save(comVinculo(new Responsavel(1, "Carlos Mendes", null, null, "carla.dias", Instant.now()), null,
+                Vinculo.ESTAGIO));
 
         byte[] pdf = mockMvc.perform(get("/api/ti/itens/periferico/6/termo.pdf").header(HttpHeaders.AUTHORIZATION, admin))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsByteArray();
 
-        assertThat(textoDoPdf(pdf)).contains("Carlos Mendes", "Jabra Evolve2 40").doesNotContain("Mouse óptico");
+        assertThat(textoDoPdf(pdf)).contains("Carlos Mendes", "Jabra Evolve2 40")
+                .contains("Eu, Carlos Mendes, declaro que recebi", "estagiário(a)")
+                .doesNotContain("Mouse óptico", "inscrito(a)");
     }
 
     private static String textoDoPdf(byte[] pdf) throws java.io.IOException {
@@ -816,6 +983,12 @@ class TiParqueIntegrationTest {
                 get("/api/ti/etiquetas.pdf").param("itens", "computador:1"),
                 get("/api/ti/itens/computador/1/termo.pdf")
         };
+    }
+
+    private static Responsavel comVinculo(Responsavel r, String documento, Vinculo vinculo) {
+        r.setDocumento(documento);
+        r.setVinculo(vinculo);
+        return r;
     }
 
     private static DadoGlpi<JsonNode> dado(JsonNode dados) {

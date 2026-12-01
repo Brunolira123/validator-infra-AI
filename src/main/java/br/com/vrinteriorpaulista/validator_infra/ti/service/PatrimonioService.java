@@ -9,6 +9,8 @@ import br.com.vrinteriorpaulista.validator_infra.ti.dto.PatrimonioResponse;
 import br.com.vrinteriorpaulista.validator_infra.ti.dto.TipoItem;
 import br.com.vrinteriorpaulista.validator_infra.ti.entity.ResponsavelId;
 import br.com.vrinteriorpaulista.validator_infra.ti.entity.Alteracao;
+import br.com.vrinteriorpaulista.validator_infra.ti.entity.DocumentoFiscal;
+import br.com.vrinteriorpaulista.validator_infra.ti.entity.Vinculo;
 import br.com.vrinteriorpaulista.validator_infra.ti.entity.Responsavel;
 import br.com.vrinteriorpaulista.validator_infra.ti.glpi.GlpiClient;
 import br.com.vrinteriorpaulista.validator_infra.ti.repository.AlteracaoRepository;
@@ -41,7 +43,8 @@ import java.util.Set;
 /**
  * Edição do patrimônio pelo portal, para qualquer bem do GLPI (computador, monitor, periférico, impressora).
  * Patrimônio (otherserial), estado e aquisição (infocom) são gravados no GLPI; responsável fica no portal, por
- * (itemtype, id). Campo ausente no corpo não muda; null explícito apaga. Celular plugado no USB (MTP) nunca vira
+ * (itemtype, id), com documento (CPF/CNPJ validado, só dígitos) e vínculo. Campo ausente no corpo não muda; null
+ * explícito apaga. Celular plugado no USB (MTP) nunca vira
  * patrimônio: cadastre o celular corporativo como periférico.
  * <p>
  * Ordem: valida tudo, grava o computador no GLPI, depois a infocom, depois o responsável no portal. Cada passo que
@@ -53,7 +56,7 @@ public class PatrimonioService {
     static final int MAX_FORNECEDORES = 20;
 
     private static final Set<String> CAMPOS_RAIZ = Set.of("patrimonio", "estadoId", "responsavel", "responsavelDesde",
-            "responsavelObservacao", "aquisicao");
+            "responsavelObservacao", "responsavelDocumento", "responsavelVinculo", "aquisicao");
     private static final Set<String> CAMPOS_AQUISICAO = Set.of("dataCompra", "fornecedor", "notaFiscal", "valor",
             "garantiaInicio", "garantiaMeses", "garantiaVitalicia");
 
@@ -66,6 +69,8 @@ public class PatrimonioService {
             Map.entry("responsavel", new Rotulo("Responsável", TipoEvento.USUARIO)),
             Map.entry("responsavelDesde", new Rotulo("Responsável desde", TipoEvento.USUARIO)),
             Map.entry("responsavelObservacao", new Rotulo("Observação do responsável", TipoEvento.USUARIO)),
+            Map.entry("responsavelDocumento", new Rotulo("Documento do responsável", TipoEvento.USUARIO)),
+            Map.entry("responsavelVinculo", new Rotulo("Vínculo do responsável", TipoEvento.USUARIO)),
             Map.entry("aquisicao.dataCompra", new Rotulo("Data de compra", TipoEvento.PATRIMONIO)),
             Map.entry("aquisicao.fornecedor", new Rotulo("Fornecedor", TipoEvento.PATRIMONIO)),
             Map.entry("aquisicao.notaFiscal", new Rotulo("Nota fiscal", TipoEvento.PATRIMONIO)),
@@ -323,14 +328,19 @@ public class PatrimonioService {
 
     private void validarResponsavel(Pedido p, Responsavel atual) {
         boolean teraResponsavel = p.responsavel().presente() ? p.responsavel().valor() != null : atual != null;
-        if (!teraResponsavel && ((p.responsavelDesde().presente() && p.responsavelDesde().valor() != null)
-                || (p.responsavelObservacao().presente() && p.responsavelObservacao().valor() != null))) {
-            throw new IllegalArgumentException("Informe o responsável junto com a data ou a observação");
+        if (!teraResponsavel && (informado(p.responsavelDesde()) || informado(p.responsavelObservacao())
+                || informado(p.responsavelDocumento()) || informado(p.responsavelVinculo()))) {
+            throw new IllegalArgumentException("Informe o responsável junto com a data, a observação, o documento ou o vínculo");
         }
     }
 
+    private static boolean informado(Campo<?> c) {
+        return c.presente() && c.valor() != null;
+    }
+
     private void salvarResponsavel(String itemtype, int id, Pedido p, Responsavel atual, String login) {
-        if (!p.responsavel().presente() && !p.responsavelDesde().presente() && !p.responsavelObservacao().presente()) {
+        if (!p.responsavel().presente() && !p.responsavelDesde().presente() && !p.responsavelObservacao().presente()
+                && !p.responsavelDocumento().presente() && !p.responsavelVinculo().presente()) {
             return;
         }
         Instant agora = clock.instant();
@@ -343,6 +353,13 @@ public class PatrimonioService {
                 }
                 if (atual.getObservacao() != null) {
                     auditoria.add(new Alteracao(itemtype, id, "responsavelObservacao", atual.getObservacao(), null, login, agora));
+                }
+                if (atual.getDocumento() != null) {
+                    auditoria.add(new Alteracao(itemtype, id, "responsavelDocumento",
+                            DocumentoFiscal.mascarar(atual.getDocumento()), null, login, agora));
+                }
+                if (atual.getVinculo() != null) {
+                    auditoria.add(new Alteracao(itemtype, id, "responsavelVinculo", atual.getVinculo().name(), null, login, agora));
                 }
                 responsaveis.delete(atual);
             }
@@ -363,6 +380,18 @@ public class PatrimonioService {
             auditoria.add(new Alteracao(itemtype, id, "responsavelObservacao", r.getObservacao(), p.responsavelObservacao().valor(),
                     login, agora));
             r.setObservacao(p.responsavelObservacao().valor());
+        }
+        if (p.responsavelDocumento().presente() && !Objects.equals(r.getDocumento(), p.responsavelDocumento().valor())) {
+            // na auditoria o documento vai mascarado, como na resposta
+            auditoria.add(new Alteracao(itemtype, id, "responsavelDocumento", DocumentoFiscal.mascarar(r.getDocumento()),
+                    DocumentoFiscal.mascarar(p.responsavelDocumento().valor()), login, agora));
+            r.setDocumento(p.responsavelDocumento().valor());
+        }
+        if (p.responsavelVinculo().presente() && r.getVinculo() != p.responsavelVinculo().valor()) {
+            Vinculo para = p.responsavelVinculo().valor();
+            auditoria.add(new Alteracao(itemtype, id, "responsavelVinculo", r.getVinculo() == null ? null : r.getVinculo().name(),
+                    para == null ? null : para.name(), login, agora));
+            r.setVinculo(para);
         }
         if (auditoria.isEmpty()) {
             return;
@@ -462,7 +491,8 @@ public class PatrimonioService {
     }
 
     record Pedido(Campo<String> patrimonio, Campo<Integer> estadoId, Campo<String> responsavel,
-                  Campo<LocalDate> responsavelDesde, Campo<String> responsavelObservacao, Campo<Aquisicao> aquisicao) {
+                  Campo<LocalDate> responsavelDesde, Campo<String> responsavelObservacao,
+                  Campo<String> responsavelDocumento, Campo<Vinculo> responsavelVinculo, Campo<Aquisicao> aquisicao) {
 
         static Pedido ler(JsonNode corpo) {
             if (corpo == null || !corpo.isObject()) {
@@ -486,7 +516,18 @@ public class PatrimonioService {
             }
             return new Pedido(texto(corpo, "patrimonio", 255), inteiro(corpo, "estadoId", 1, Integer.MAX_VALUE),
                     texto(corpo, "responsavel", 120), data(corpo, "responsavelDesde"),
-                    texto(corpo, "responsavelObservacao", 500), aquisicao);
+                    texto(corpo, "responsavelObservacao", 500), documento(corpo), vinculo(corpo), aquisicao);
+        }
+
+        /** CPF ou CNPJ, com ou sem pontuação; guardado só com os dígitos. */
+        private static Campo<String> documento(JsonNode no) {
+            Campo<String> t = texto(no, "responsavelDocumento", 30);
+            return t.valor() == null ? t : new Campo<>(true, DocumentoFiscal.normalizar(t.valor()));
+        }
+
+        private static Campo<Vinculo> vinculo(JsonNode no) {
+            Campo<String> t = texto(no, "responsavelVinculo", 10);
+            return t.valor() == null ? new Campo<>(t.presente(), null) : new Campo<>(true, Vinculo.de(t.valor()));
         }
 
         private static void desconhecidos(JsonNode no, Set<String> conhecidos, String prefixo) {

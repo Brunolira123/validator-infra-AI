@@ -10,14 +10,15 @@ import javax.sql.DataSource;
 import java.util.List;
 
 /**
- * Migração do schema ti da 1.11 para a 1.12, antes do Hibernate (o ddl-auto=update não troca chave primária nem
+ * Migrações do schema ti, antes do Hibernate (o ddl-auto=update não troca chave primária nem
  * cria coluna NOT NULL numa tabela com linhas):
  * <ul>
- *   <li>ti.responsavel ganha itemtype, com as linhas existentes como Computer, e a chave passa a ser
+ *   <li>1.12: ti.responsavel ganha itemtype, com as linhas existentes como Computer, e a chave passa a ser
  *   (itemtype, glpi_id);</li>
- *   <li>ti.alteracao ganha itemtype, com as linhas existentes como Computer.</li>
+ *   <li>1.12: ti.alteracao ganha itemtype, com as linhas existentes como Computer.</li>
+ *   <li>1.13.1: ti.responsavel ganha documento varchar(14) e vinculo varchar(10), opcionais.</li>
  * </ul>
- * Idempotente: sem a tabela (banco novo) ou com a coluna já criada, não faz nada.
+ * Idempotente: sem a tabela (banco novo) ou com as colunas já criadas, não faz nada.
  */
 @Slf4j
 public class MigracaoTi {
@@ -52,7 +53,19 @@ public class MigracaoTi {
             log.info("TI 1.12: {} linhas de auditoria da 1.11 migradas para itemtype=Computer", n);
             linhas += n;
         }
+        if (tabela(schema, "responsavel")) {
+            adicionarColuna(schema, "responsavel", "documento", "varchar(14)");
+            adicionarColuna(schema, "responsavel", "vinculo", "varchar(10)");
+        }
         return linhas;
+    }
+
+    /** 1.13.1: coluna nova, opcional; não mexe nas linhas. */
+    private void adicionarColuna(String schema, String tabela, String coluna, String tipo) {
+        if (!coluna(schema, tabela, coluna)) {
+            jdbc.execute("alter table " + schema + "." + tabela + " add column " + coluna + " " + tipo);
+            log.info("TI 1.13.1: coluna {}.{}.{} criada", schema, tabela, coluna);
+        }
     }
 
     private boolean tabela(String schema, String tabela) {

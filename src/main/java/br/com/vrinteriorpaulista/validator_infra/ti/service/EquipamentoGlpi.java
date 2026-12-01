@@ -23,6 +23,8 @@ import java.util.stream.Stream;
  * Um computador do GLPI já traduzido. Sem inventário (GLPI falhou e não havia cache), só o cabeçalho da lista vem
  * preenchido: hardware, aquisição e softwares ficam null e as listas vazias.
  *
+ * @param tipo          tipo do computador; "Notebook" quando o GLPI trouxe o tipo da dock (TipoComputador)
+ * @param tipoOriginal  o tipo que veio do GLPI, só quando foi trocado por "Notebook"; senão null
  * @param usuario       users_id do GLPI ou, sem ele, o usuário logado (campo obsoleto do contrato)
  * @param usuarioLogado contact do GLPI sem o @HOST
  * @param softwares     todos, inclusive das categorias ocultas; null quando não se sabe (sem inventário)
@@ -32,6 +34,7 @@ public record EquipamentoGlpi(
         int id,
         String nome,
         String tipo,
+        String tipoOriginal,
         String fabricante,
         String modelo,
         String serie,

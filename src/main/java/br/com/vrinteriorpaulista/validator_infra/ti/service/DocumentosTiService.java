@@ -118,6 +118,9 @@ public class DocumentosTiService {
         if (bem.responsavel() == null) {
             throw new IllegalArgumentException("Defina o responsável antes de gerar o termo");
         }
+        if (bem.responsavel().getVinculo() == null) {
+            throw new IllegalArgumentException("Defina o vínculo do responsável (CLT, PJ…) antes de gerar o termo");
+        }
         List<Bem> bens = new ArrayList<>();
         bens.add(bem);
         if (tipo == TipoItem.COMPUTADOR) {
@@ -128,8 +131,9 @@ public class DocumentosTiService {
                 .filter(Objects::nonNull).toList();
         String total = valores.isEmpty() ? null : reais(valores.stream().reduce(BigDecimal.ZERO, BigDecimal::add));
 
-        byte[] pdf = termo.gerar(new TermoPdf.Dados(bem.responsavel().getNome(), bem.item().nome(), LocalDate.now(clock),
-                linhas, total));
+        // o documento completo só aparece aqui, no PDF do termo
+        byte[] pdf = termo.gerar(new TermoPdf.Dados(bem.responsavel().getNome(), bem.responsavel().getDocumento(),
+                bem.responsavel().getVinculo(), bem.item().nome(), LocalDate.now(clock), linhas, total));
 
         Usuario u = usuarioLogado.usuario();
         String quem = u.getNome() != null && !u.getNome().isBlank() ? u.getNome() : u.getLogin();

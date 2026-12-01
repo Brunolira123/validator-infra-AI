@@ -1,5 +1,11 @@
-Declaro que recebi da {empresa}, em perfeito estado de conservação e funcionamento, o(s) equipamento(s) relacionado(s) acima, de propriedade da empresa, para uso exclusivo no desempenho das minhas atividades profissionais.
+Eu, {responsavel}, {documento_frase}declaro que recebi da {empresa}, inscrita no CNPJ sob o nº {empresa_cnpj}, com sede em {empresa_endereco}, em perfeito estado de conservação e funcionamento, o(s) equipamento(s) relacionado(s) neste termo, de propriedade da empresa, cedido(s) a título de empréstimo e para uso exclusivo nas atividades que desempenho para a empresa, na condição de {vinculo}.
 
-Comprometo-me a: (a) zelar pela guarda, conservação e bom uso dos equipamentos; (b) não emprestá-los, cedê-los nem retirá-los das dependências da empresa sem autorização; (c) não instalar programas sem autorização da área de TI; (d) comunicar imediatamente à área de TI qualquer defeito, dano, perda, furto ou roubo; (e) devolvê-los nas mesmas condições em que os recebi, ressalvado o desgaste natural pelo uso, quando solicitado ou no meu desligamento da empresa.
+Comprometo-me a:
+(a) zelar pela guarda, conservação e bom uso dos equipamentos, utilizando-os somente para as finalidades profissionais a que se destinam;
+(b) não emprestá-los, cedê-los, alugá-los nem retirá-los das dependências da empresa sem autorização, exceto quando o uso fora delas for parte das minhas atividades;
+(c) não instalar programas, alterar configurações de segurança nem remover etiquetas de patrimônio sem autorização da área de TI;
+(d) seguir as políticas de segurança da informação e de proteção de dados da empresa, inclusive a Lei Geral de Proteção de Dados (Lei nº 13.709/2018), não armazenando nem compartilhando dados da empresa ou de clientes fora dos meios autorizados;
+(e) comunicar imediatamente à área de TI qualquer defeito, dano, perda, furto ou roubo, apresentando boletim de ocorrência nos casos de furto ou roubo;
+(f) devolver os equipamentos, com seus acessórios, nas mesmas condições em que os recebi, ressalvado o desgaste natural pelo uso, quando solicitado ou no encerramento da minha relação com a empresa, seja ela de trabalho ou de prestação de serviços.
 
-Estou ciente de que os danos causados por dolo ou culpa poderão ser descontados, nos termos do art. 462, § 1º, da CLT.
+Estou ciente de que respondo pelos danos, perdas ou extravios a que der causa por dolo ou culpa, na forma prevista na legislação aplicável e no contrato que rege a minha relação com a empresa, e de que a empresa poderá inspecionar os equipamentos a qualquer momento.

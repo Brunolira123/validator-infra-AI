@@ -56,6 +56,7 @@ public class ParqueService {
 
     private final GlpiClient glpi;
     private final ClassificadorPeriferico classificador;
+    private final TipoComputador tipoComputador;
     private final ResponsavelRepository responsaveis;
     private final MesaRepository mesas;
     private final SalaRepository salas;
@@ -63,7 +64,9 @@ public class ParqueService {
 
     public ParqueService(GlpiClient glpi, ClassificadorPeriferico classificador, ResponsavelRepository responsaveis,
                          MesaRepository mesas, SalaRepository salas,
-                         @Value("${app.ti.estado-baixado:Baixado}") String estadoBaixado) {
+                         @Value("${app.ti.estado-baixado:Baixado}") String estadoBaixado,
+                         TipoComputador tipoComputador) {
+        this.tipoComputador = tipoComputador;
         this.glpi = glpi;
         this.classificador = classificador;
         this.responsaveis = responsaveis;
@@ -201,11 +204,15 @@ public class ParqueService {
     public String csv(Filtro filtro) {
         PatrimonioResponse r = patrimonio(filtro);
         StringBuilder csv = new StringBuilder("﻿");
-        linha(csv, "Item", "ID", "Nome", "Tipo", "Patrimônio", "Responsável", "Sala", "Estado", "Valor", "Data de compra",
+        linha(csv, "Item", "ID", "Nome", "Tipo", "Patrimônio", "Responsável", "Documento do responsável",
+                "Vínculo", "Sala", "Estado", "Valor", "Data de compra",
                 "Nota fiscal", "Garantia até");
         for (PatrimonioResponse.Item i : r.itens()) {
             linha(csv, TipoItem.doItemtype(i.itemtype()).slug(), String.valueOf(i.id()), i.nome(), i.tipo(), i.patrimonio(),
-                    i.responsavel() != null ? i.responsavel().nome() : null, i.sala() != null ? i.sala().nome() : null,
+                    i.responsavel() != null ? i.responsavel().nome() : null,
+                    i.responsavel() != null ? i.responsavel().documento() : null,
+                    i.responsavel() != null && i.responsavel().vinculo() != null ? i.responsavel().vinculo().name() : null,
+                    i.sala() != null ? i.sala().nome() : null,
                     i.estado(), i.valor() != null ? i.valor().setScale(2, RoundingMode.HALF_UP).toPlainString().replace('.', ',') : null,
                     i.dataCompra() != null ? i.dataCompra().format(DATA) : null, i.notaFiscal(),
                     i.garantiaAte() != null ? i.garantiaAte().format(DATA) : null);
@@ -240,7 +247,8 @@ public class ParqueService {
         boolean fonte = computadores.fonteDisponivel();
         Instant em = computadores.atualizadoEm();
 
-        List<ItemGlpi> itens = new ArrayList<>(MapeadorItens.itens(TipoItem.COMPUTADOR, computadores.dados(), classificador));
+        List<ItemGlpi> itens = new ArrayList<>(MapeadorItens.itens(TipoItem.COMPUTADOR, computadores.dados(), classificador,
+                tipoComputador));
         for (TipoItem t : List.of(TipoItem.MONITOR, TipoItem.PERIFERICO, TipoItem.IMPRESSORA)) {
             Lido l = ler(() -> glpi.itens(t.itemtype()));
             fonte &= l.fonte();
@@ -336,13 +344,13 @@ public class ParqueService {
     private static PatrimonioResponse.Item itemPatrimonio(Bem b) {
         ItemGlpi i = b.item();
         Aquisicao a = b.aquisicao();
-        return new PatrimonioResponse.Item(i.tipoItem().itemtype(), i.id(), i.nome(), i.tipo(), i.patrimonio(),
+        return new PatrimonioResponse.Item(i.tipoItem().itemtype(), i.id(), i.nome(), i.tipo(), i.tipoOriginal(), i.patrimonio(),
                 responsavel(b.responsavel()), b.herdado(), b.sala(), i.estado(), a != null ? a.valor() : null,
                 a != null ? a.dataCompra() : null, a != null ? a.notaFiscal() : null, a != null ? a.garantiaAte() : null);
     }
 
     static ResponsavelDto responsavel(Responsavel r) {
-        return r == null ? null : new ResponsavelDto(r.getNome(), r.getDesde(), r.getObservacao());
+        return ResponsavelDto.de(r);
     }
 
     /** tipo do filtro: computador/monitor/periferico/impressora, o itemtype ou o tipo do bem (Mouse, Notebook). */

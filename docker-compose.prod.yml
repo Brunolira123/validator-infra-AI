@@ -32,7 +32,7 @@ services:
     logging: *logging
 
   backend:
-    image: brunoliragarcia/validator-backend:${TAG:-1.13.0}
+    image: brunoliragarcia/validator-backend:${TAG:-1.13.1}
     depends_on:
       postgres:
         condition: service_healthy
@@ -59,6 +59,13 @@ services:
       GLPI_USER_TOKEN: ${GLPI_USER_TOKEN:-}
       # Endereço do portal para o QR das etiquetas de patrimônio
       PORTAL_URL: ${PORTAL_URL:-}
+      # Dados da empresa no termo de responsabilidade (bloco abaixo do título, rodapé e texto). Vazio não aparece.
+      EMPRESA_RAZAO_SOCIAL: ${EMPRESA_RAZAO_SOCIAL:-}
+      EMPRESA_CNPJ: ${EMPRESA_CNPJ:-}
+      EMPRESA_ENDERECO: ${EMPRESA_ENDERECO:-}
+      EMPRESA_CIDADE: ${EMPRESA_CIDADE:-}
+      EMPRESA_TELEFONE: ${EMPRESA_TELEFONE:-}
+      EMPRESA_SITE: ${EMPRESA_SITE:-}
     # O GLPI roda no próprio servidor, fora desta stack: host.docker.internal aponta para o host
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes:
@@ -74,7 +81,7 @@ services:
     logging: *logging
 
   frontend:
-    image: brunoliragarcia/validator-frontend:${TAG:-1.13.0}
+    image: brunoliragarcia/validator-frontend:${TAG:-1.13.1}
     depends_on:
       backend:
         condition: service_healthy

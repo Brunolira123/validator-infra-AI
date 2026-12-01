@@ -167,6 +167,7 @@ class TiIntegrationTest {
                 .andExpect(jsonPath("$.itens[0].id").value(1))
                 .andExpect(jsonPath("$.itens[0].nome").value("NOTE FINANCEIRO 01"))
                 .andExpect(jsonPath("$.itens[0].tipo").value("Notebook"))
+                .andExpect(jsonPath("$.itens[0].tipoOriginal").doesNotExist())
                 .andExpect(jsonPath("$.itens[0].serie").value("SERIE-TESTE-001"))
                 .andExpect(jsonPath("$.itens[0].patrimonio").doesNotExist())
                 .andExpect(jsonPath("$.itens[0].usuario").value("joao.silva"))

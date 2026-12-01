@@ -84,6 +84,7 @@ public class MapeadorGlpi {
     private final ZoneId fuso;
     private final Set<String> categoriasOcultas;
     private final ClassificadorSoftware classificador;
+    private final TipoComputador tipoComputador;
 
     /**
      * @param fusoGlpi          fuso em que o GLPI grava as datas (last_inventory_update); na instalação atual, UTC
@@ -92,6 +93,12 @@ public class MapeadorGlpi {
      */
     public MapeadorGlpi(ZoneId fusoGlpi, ZoneId fuso, Collection<String> categoriasOcultas,
                         ClassificadorSoftware classificador) {
+        this(fusoGlpi, fuso, categoriasOcultas, classificador, TipoComputador.padrao());
+    }
+
+    /** @param tipoComputador tipos de dock que viram Notebook (app.ti.computador-tipos-notebook) */
+    public MapeadorGlpi(ZoneId fusoGlpi, ZoneId fuso, Collection<String> categoriasOcultas,
+                        ClassificadorSoftware classificador, TipoComputador tipoComputador) {
         this.fusoGlpi = fusoGlpi;
         this.fuso = fuso;
         this.categoriasOcultas = categoriasOcultas.stream()
@@ -99,6 +106,7 @@ public class MapeadorGlpi {
                 .map(s -> s.toLowerCase(Locale.ROOT))
                 .collect(Collectors.toUnmodifiableSet());
         this.classificador = classificador;
+        this.tipoComputador = tipoComputador;
     }
 
     public ClassificadorSoftware classificador() {
@@ -185,11 +193,13 @@ public class MapeadorGlpi {
         String usuario = atribuido != null ? atribuido : logado;
         OrigemUsuario origem = atribuido != null ? OrigemUsuario.GLPI : logado != null ? OrigemUsuario.LOGADO : null;
 
+        TipoComputador.Tipo tipo = tipoComputador.tipo(texto(c, "computertypes_id"));
         boolean comFicha = inventario != null;
         return new EquipamentoGlpi(
                 c.path("id").asInt(0),
                 texto(c, "name"),
-                texto(c, "computertypes_id"),
+                tipo.tipo(),
+                tipo.tipoOriginal(),
                 texto(c, "manufacturers_id"),
                 texto(c, "computermodels_id"),
                 texto(c, "serial"),

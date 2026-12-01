@@ -4,6 +4,7 @@ import br.com.vrinteriorpaulista.validator_infra.ti.service.ClassificadorPerifer
 import br.com.vrinteriorpaulista.validator_infra.ti.service.ClassificadorSoftware;
 import br.com.vrinteriorpaulista.validator_infra.ti.service.MapeadorGlpi;
 import br.com.vrinteriorpaulista.validator_infra.ti.service.RegrasAlerta;
+import br.com.vrinteriorpaulista.validator_infra.ti.service.TipoComputador;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -25,8 +26,17 @@ public class TiConfig {
     MapeadorGlpi mapeadorGlpi(@Value("${app.ti.glpi.fuso:UTC}") String fusoGlpi,
                               @Value("${app.ti.fuso:America/Sao_Paulo}") String fuso,
                               @Value("${app.ti.softwares-categorias-ocultas:system}") List<String> categoriasOcultas,
-                              @Value("${app.ti.softwares-grupos:}") String grupos) {
-        return new MapeadorGlpi(ZoneId.of(fusoGlpi), ZoneId.of(fuso), categoriasOcultas, new ClassificadorSoftware(grupos));
+                              @Value("${app.ti.softwares-grupos:}") String grupos,
+                              TipoComputador tipoComputador) {
+        return new MapeadorGlpi(ZoneId.of(fusoGlpi), ZoneId.of(fuso), categoriasOcultas, new ClassificadorSoftware(grupos),
+                tipoComputador);
+    }
+
+    /** Tipos de computador que são a dock onde o notebook estava encaixado na coleta: viram Notebook. */
+    @Bean
+    TipoComputador tipoComputador(@Value("${app.ti.computador-tipos-notebook:Docking Station,Port Replicator,Expansion Chassis}")
+                                  List<String> tiposNotebook) {
+        return new TipoComputador(tiposNotebook);
     }
 
     @Bean

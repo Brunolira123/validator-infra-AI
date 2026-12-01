@@ -44,11 +44,13 @@ import java.util.regex.Pattern;
  * impressoras, cadastra periféricos (com tipo, fabricante e modelo) e liga periféricos aos computadores. Nada é
  * apagado no GLPI, a não ser a ligação periférico-computador ao desvincular.
  * <p>
- * Sessão: /initSession com App-Token + user_token; o Session-Token é reaproveitado e, num 401, uma sessão nova é
- * aberta uma única vez. Os tokens nunca vão para o log.
+ * Sessão: /initSession com App-Token + user_token; o Session-Token é reaproveitado e, num 401 ou num
+ * ERROR_RIGHT_MISSING, uma sessão nova é aberta uma única vez (o GLPI fixa os direitos do perfil ao abrir a sessão,
+ * então um direito dado depois só vale numa sessão nova). Os tokens nunca vão para o log.
  * <p>
  * Leitura: cache em memória de 5 min (lista, SO e firmwares de todos, estados, fornecedores, monitores,
  * periféricos, impressoras, ligações, infocoms e tipos de periférico em lote; inventário e ficha de cada computador). Se o GLPI falhar, vale o último cache (mesmo vencido) com fonteDisponivel=false; sem cache, 503.
+ * ERROR_RIGHT_MISSING também na sessão nova vira {@link GlpiSemPermissaoDeLeituraException} (403).
  * GLPI inacessível (conexão recusada ou timeout) faz esperar 1 min antes de tentar de novo.
  * <p>
  * Escrita: sem cache e sem fallback. Falta de direito no GLPI vira {@link GlpiSemPermissaoException} (403), GLPI
@@ -582,6 +584,14 @@ public class GlpiClient {
             return new DadoGlpi<>(dados, true, agora);
         } catch (HttpClientErrorException.NotFound e) {
             throw new EntityNotFoundException("Equipamento não encontrado no GLPI");
+        } catch (HttpClientErrorException e) {
+            if (semDireito(e)) {
+                // já veio de uma sessão nova (comSessao): o perfil não tem o direito, e o cache não muda isso
+                log.warn("GLPI negou a leitura de {} por falta de direito ({})", oQue, e.getStatusCode());
+                throw new GlpiSemPermissaoDeLeituraException(oQue, e);
+            }
+            log.warn("GLPI falhou ao ler {} ({}); {}", oQue, e.getMessage(), origem(atual));
+            return doCache(atual, e);
         } catch (ResourceAccessException e) {
             indisponivelAte = agora.plus(ESPERA_APOS_FALHA);
             log.warn("GLPI inacessível ao ler {} ({}); {}", oQue, e.getMessage(), origem(atual));
@@ -700,18 +710,30 @@ public class GlpiClient {
 
     // ---- Sessão e HTTP ----
 
+    /**
+     * Repete a chamada uma única vez numa sessão nova quando o GLPI recusa a sessão (401) ou responde
+     * ERROR_RIGHT_MISSING: o GLPI guarda os direitos do perfil na sessão ao abri-la, então um direito dado depois só
+     * vale numa sessão nova. Se a segunda tentativa também falhar, o erro sobe.
+     */
     private JsonNode comSessao(java.util.function.Function<String, JsonNode> chamada) {
         String token = sessao();
         try {
             return chamada.apply(token);
-        } catch (HttpClientErrorException.Unauthorized e) {
-            // O GLPI também responde 401 para falta de permissão: aí a sessão está boa e abrir outra não adianta
-            if (e.getResponseBodyAsString().contains(SEM_PERMISSAO)) {
+        } catch (HttpClientErrorException e) {
+            if (semDireito(e)) {
+                log.info("GLPI respondeu {} ({}); abrindo uma sessão nova para ler os direitos atuais do perfil",
+                        SEM_PERMISSAO, e.getStatusCode());
+            } else if (e.getStatusCode().value() == 401) {
+                log.info("Sessão do GLPI recusada (401); abrindo uma nova");
+            } else {
                 throw e;
             }
-            log.info("Sessão do GLPI recusada (401); abrindo uma nova");
             return chamada.apply(renovarSessao(token));
         }
+    }
+
+    private static boolean semDireito(HttpClientErrorException e) {
+        return e.getResponseBodyAsString().contains(SEM_PERMISSAO);
     }
 
     private JsonNode chamar(String token, HttpMethod metodo, String uri, String json, Object... variaveis) {

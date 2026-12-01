@@ -7,6 +7,8 @@ import java.util.List;
 /**
  * Item da lista e cabeçalho da ficha. Datas e horas no fuso de São Paulo, sem offset.
  *
+ * @param tipo          tipo do computador; "Notebook" também quando o GLPI trouxe o tipo da dock (Docking Station...)
+ * @param tipoOriginal  o tipo que veio do GLPI quando foi trocado por "Notebook"; senão null
  * @param patrimonio    número de inventário do GLPI (otherserial)
  * @param estado        estado do GLPI (State), ex.: "Em uso"
  * @param responsavel   cadastrado no portal; null se ninguém foi definido
@@ -22,6 +24,7 @@ public record EquipamentoResumoResponse(
         int id,
         String nome,
         String tipo,
+        String tipoOriginal,
         String fabricante,
         String modelo,
         String serie,

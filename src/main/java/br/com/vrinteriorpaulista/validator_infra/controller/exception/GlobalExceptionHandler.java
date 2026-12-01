@@ -5,6 +5,7 @@ import br.com.vrinteriorpaulista.validator_infra.exception.LimiteExcedidoExcepti
 import br.com.vrinteriorpaulista.validator_infra.exception.ServicoIndisponivelException;
 import br.com.vrinteriorpaulista.validator_infra.security.JsonSecurityErrorHandler;
 import br.com.vrinteriorpaulista.validator_infra.ti.glpi.GlpiRecusouException;
+import br.com.vrinteriorpaulista.validator_infra.ti.glpi.GlpiSemPermissaoDeLeituraException;
 import br.com.vrinteriorpaulista.validator_infra.ti.glpi.GlpiSemPermissaoException;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -56,6 +57,14 @@ public class GlobalExceptionHandler {
     /** O perfil do usuário do portal no GLPI não tem o direito: o próprio portal permitiria, quem nega é o GLPI. */
     @ExceptionHandler(GlpiSemPermissaoException.class)
     public ResponseEntity<ErroResponse> glpiSemPermissao(GlpiSemPermissaoException ex, HttpServletRequest req) {
+        return erro(HttpStatus.FORBIDDEN, ex.getMessage(), req, null);
+    }
+
+    /** Leitura negada pelo GLPI (ERROR_RIGHT_MISSING mesmo numa sessão nova): não é indisponibilidade, é direito. */
+    @ExceptionHandler(GlpiSemPermissaoDeLeituraException.class)
+    public ResponseEntity<ErroResponse> glpiSemPermissaoDeLeitura(GlpiSemPermissaoDeLeituraException ex,
+                                                                   HttpServletRequest req) {
+        log.warn("GLPI negou leitura em {} {}: {}", req.getMethod(), req.getRequestURI(), ex.getMessage());
         return erro(HttpStatus.FORBIDDEN, ex.getMessage(), req, null);
     }
 

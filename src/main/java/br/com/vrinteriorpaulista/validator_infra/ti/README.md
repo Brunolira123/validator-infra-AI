@@ -58,17 +58,45 @@ Se a impressão sair deslocada, ajuste as margens em `app.ti.etiquetas.*` (em mm
 
 ## Termo de responsabilidade
 
-`GET /api/ti/itens/{tipo}/{id}/termo.pdf` gera o termo no timbrado oficial, com:
-- o responsável;
+`GET /api/ti/itens/{tipo}/{id}/termo.pdf` gera o termo no timbrado sem endereço (`relatorios/timbrado-vrip.jpg`), com:
+- "Empresa: razão social · CNPJ" abaixo do título;
+- o responsável, com CPF ou CNPJ (o documento completo só aparece aqui) e o vínculo;
 - os bens: o item e, num computador, os periféricos ligados a ele que não estão ocultos;
 - o texto padrão;
-- "Limeira, dd de mês de aaaa" e as assinaturas.
+- "Limeira, dd de mês de aaaa" (`EMPRESA_CIDADE`, ou `app.ti.termo.cidade`) e as assinaturas;
+- um rodapé de texto no lugar do endereço do timbrado antigo: endereço à esquerda, telefone e site à direita.
 
-Sem responsável cadastrado, a resposta é 400. Cada termo gerado fica na auditoria do item.
+Os dados da empresa vêm de `EMPRESA_RAZAO_SOCIAL`, `EMPRESA_CNPJ`, `EMPRESA_ENDERECO`, `EMPRESA_CIDADE`,
+`EMPRESA_TELEFONE` e `EMPRESA_SITE` (`app.ti.empresa.*`). Campo vazio não aparece.
+
+Sem responsável ou sem o vínculo dele (CLT, PJ, ESTAGIO, OUTRO), a resposta é 400. Cada termo gerado fica na auditoria do item.
 
 O texto padrão está em `src/main/resources/relatorios/termo-texto.txt`. Para trocar sem gerar outra imagem, aponte
 `app.ti.termo.texto` para um arquivo fora do jar (`file:/app/termo-texto.txt`), que é lido a cada termo.
-`{responsavel}` e `{empresa}` são trocados no texto.
+Placeholders: `{responsavel}`, `{documento_frase}` ("inscrito(a) no CPF sob o nº ..., ", vazio sem documento),
+`{vinculo}` (por extenso), `{empresa}` (razão social), `{empresa_cnpj}` e `{empresa_endereco}`. Um placeholder
+desconhecido fica no PDF como texto, para o erro aparecer.
+
+## Responsável: documento e vínculo
+
+O `PUT /api/ti/itens/{tipo}/{id}/patrimonio` aceita `responsavelDocumento` (CPF ou CNPJ, com ou sem pontuação,
+dígito verificador conferido; 400 se inválido) e `responsavelVinculo` (`CLT`, `PJ`, `ESTAGIO`, `OUTRO`). Ausente não
+muda, null apaga. No banco fica só com os dígitos; na API, no CSV e na auditoria sai mascarado
+(`***.456.789-**`, `**.345.678/0001-**`), com `documentoTipo` (CPF ou CNPJ).
+
+## Notebook coletado na dock
+
+Se o agente coletou o notebook encaixado na dock, o GLPI grava o tipo do acessório (Docking Station, Port
+Replicator, Expansion Chassis). Esses tipos (`app.ti.computador-tipos-notebook`) viram `Notebook`, e o tipo do GLPI
+fica em `tipoOriginal`.
+
+## Permissões de leitura no GLPI
+
+Quando o GLPI responde `ERROR_RIGHT_MISSING`, o portal abre uma sessão nova e tenta de novo uma vez (o GLPI fixa os
+direitos do perfil ao abrir a sessão; assim, um direito dado depois vale sem reiniciar o backend). Se negar de novo
+uma leitura (estados, fornecedores, tipos de periférico...), a resposta é 403: "O usuário do portal no GLPI não tem
+permissão para ler os estados. Confira o perfil Portal no GLPI". Nas telas que juntam vários dados, a parte negada
+fica de fora, como quando o GLPI está fora do ar.
 
 ## Alertas no Discord
 
